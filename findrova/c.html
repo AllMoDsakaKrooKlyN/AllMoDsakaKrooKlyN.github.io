@@ -29,11 +29,11 @@ a.btn.ghost{background:#eef1fb;color:var(--a)}ul{padding-left:20px}footer{text-a
 <a class="btn" id="open" href="https://play.google.com/store/apps/details?id=com.allmods.findrova">Open in Findrova</a><a class="btn ghost" href="https://play.google.com/store/apps/details?id=com.allmods.findrova">Get it on Google Play</a></div>
 <script>
 (function(){
-  var m=location.hash.match(/^#1([A-Za-z0-9_-]+)$/), play="https://play.google.com/store/apps/details?id=com.allmods.findrova";
+  var m=location.hash.match(/^#([12])([A-Za-z0-9_-]+)$/), play="https://play.google.com/store/apps/details?id=com.allmods.findrova";
   var o=document.getElementById('open');
   if(!m){ o.style.display='none'; return; }
   if(/Android/i.test(navigator.userAgent)){
-    o.href='intent://open?d='+m[1]+'#Intent;scheme=findrova;package=com.allmods.findrova;S.browser_fallback_url='+encodeURIComponent(play)+';end';
+    o.href='intent://open?v='+m[1]+'&d='+m[2]+'#Intent;scheme=findrova;package=com.allmods.findrova;S.browser_fallback_url='+encodeURIComponent(play)+';end';
   } else {
     o.textContent='Open on an Android phone'; o.href=play;
   }
