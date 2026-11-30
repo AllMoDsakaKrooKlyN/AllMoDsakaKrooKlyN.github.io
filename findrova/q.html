@@ -1,0 +1,18 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Opening…</title><meta name="theme-color" content="#4f6cff"><style>body{margin:0;font:17px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#14213d;background:#f4f6fc;display:flex;min-height:100vh;align-items:center;justify-content:center}.card{background:#fff;border-radius:18px;padding:26px 24px;box-shadow:0 4px 18px rgba(13,27,61,.1);max-width:440px;margin:16px;text-align:center}a.btn{display:inline-block;background:#4f6cff;color:#fff;text-decoration:none;padding:12px 22px;border-radius:12px;font-weight:600;margin-top:12px}.msg{font-size:20px;white-space:pre-wrap;word-break:break-word}small{display:block;color:#6b7590;margin-top:16px}</style></head><body><div class="card" id="c"><div class="msg">Opening…</div></div>
+<script>
+(function(){
+  var c=document.getElementById('c'), m=location.hash.match(/^#([A-Za-z0-9_-]+)\.([A-Za-z0-9]+)$/);
+  function show(h){ c.innerHTML=h+'<small>Made with Findrova</small>'; }
+  function esc(s){ return String(s).replace(/[&<>"]/g,function(x){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[x]; }); }
+  if(!m){ show('<div class="msg">This code isn’t complete.</div>'); return; }
+  fetch('https://script.google.com/macros/s/'+m[1]+'/exec?qr='+encodeURIComponent(m[2])).then(function(r){ return r.json(); }).then(function(j){
+    if(!j.ok){ show('<div class="msg">'+esc(j.error||'This code isn’t working right now.')+'</div>'); return; }
+    var k=j.kind, d=String(j.dest||'');
+    if(k==='Website link'||k==='url'){ if(/^https?:\/\//i.test(d)) { location.replace(d); return; } }
+    if(k==='Call a phone number'||k==='tel'){ show('<div class="msg">'+esc(j.name||'Call us')+'</div><a class="btn" href="tel:'+esc(d.replace(/[^\d+]/g,''))+'">Call '+esc(d)+'</a>'); return; }
+    if(k==='Send an email'||k==='email'){ show('<div class="msg">'+esc(j.name||'Email us')+'</div><a class="btn" href="mailto:'+esc(d)+'">Email '+esc(d)+'</a>'); return; }
+    if(k==='Join our Wi-Fi'||k==='wifi'){ var p=d.split(';'); show('<div class="msg">Wi-Fi: <b>'+esc(p[0])+'</b><br>Password: <b>'+esc(p[1]||'(none)')+'</b></div>'); return; }
+    show('<div class="msg">'+esc(d)+'</div>');
+  }).catch(function(){ show('<div class="msg">Couldn’t open this code. Check your internet connection and scan again.</div>'); });
+})();
+</script></body></html>
