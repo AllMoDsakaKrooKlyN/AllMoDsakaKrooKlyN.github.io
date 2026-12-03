@@ -1,0 +1,2445 @@
+/**
+ * Doc Search – Google helper script
+ * ---------------------------------
+ * Lets the Doc Search app find today's document in one Google Drive folder,
+ * read its columns and rows, and add, edit or delete rows.
+ *
+ * SET THESE TWO VALUES, then deploy (see SETUP-GUIDE.md):
+ */
+const SETTINGS = {
+  // Optional. Leave as is and Doc Search makes its own "Doc Search" folder in your Drive
+  // for the users/settings sheet and any new month documents. The daily sheets themselves
+  // come from the document links admins enter in the app or on the web page.
+  FOLDER_ID: '',
+
+  // Make up a secret word or phrase. Type the same thing into the app's
+  // Admin settings under "Access key". Anyone without it is refused.
+  KEY: 'CHANGE-THIS-TO-A-SECRET',
+};
+
+/* ------------------------------------------------------------------ */
+
+function doGet(e) {
+  const p = e && e.parameter ? e.parameter : {};
+  if (p.get === 'app') return appPage_();
+  if (p.action) return handle_(p);
+  // No action: show the Doc Search web page (same screens as the Android app).
+  return HtmlService.createHtmlOutputFromFile('Index')
+    .setTitle('Too Clean Dealership Detail')
+    .addMetaTag('viewport', 'width=device-width, initial-scale=1, maximum-scale=1')
+    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+}
+
+// Called by the web page through google.script.run (no access key needed: it runs on this script).
+function webApi(p) { return JSON.stringify(route_(p || {}, true)); }
+
+// Downloads a document for the web page's Search (browsers can't fetch Google files directly).
+function webFetch(p) {
+  try {
+    auth_(p || {}, true);
+    if (p.doc !== undefined && p.doc !== null) return JSON.stringify(Object.assign({ ok: true }, fetchDoc_(p)));
+    const url = String(p.url || '');
+    if (!/^https?:\/\//i.test(url)) throw new Error('That is not a web link.');
+    const opts = { followRedirects: true, muteHttpExceptions: true, headers: {} };
+    // Your own Google files can be read with your account, even if not shared by link.
+    if (/^https:\/\/(docs|drive)\.google\.com\//i.test(url)) opts.headers.Authorization = 'Bearer ' + ScriptApp.getOAuthToken();
+    const r = UrlFetchApp.fetch(url, opts), code = r.getResponseCode();
+    if (code === 401 || code === 403) throw new Error('Access denied. Share the document as “Anyone with the link can view”.');
+    if (code === 404) throw new Error('Not found. Check that the link is right and the file still exists.');
+    if (code >= 400) throw new Error('The link answered with error ' + code + '.');
+    const h = r.getAllHeaders(), cd = h['Content-Disposition'] || h['content-disposition'] || '';
+    let name = '';
+    let m = String(cd).match(/filename\*=(?:UTF-8'')?([^;]+)/i);
+    if (m) { try { name = decodeURIComponent(m[1].trim().replace(/"/g, '')); } catch (x) {} }
+    if (!name) { m = String(cd).match(/filename="?([^";]+)"?/i); if (m) name = m[1]; }
+    return JSON.stringify({ ok: true, b64: Utilities.base64Encode(r.getContent()), name: name });
+  } catch (err) {
+    return JSON.stringify({ ok: false, error: String(err && err.message ? err.message : err), code: err && err.code ? err.code : undefined });
+  }
+}
+function doPost(e) {
+  let body = {};
+  try { body = JSON.parse(e.postData.contents); } catch (x) {}
+  return handle_(Object.assign({}, e.parameter || {}, body));
+}
+
+function handle_(p) { return json_(route_(p, false)); }
+
+function route_(p, internal) {
+  try {
+    if (!internal) {
+      // a brand-new server is claimed once by the app that set it up: it picks the access key (nobody types one)
+      if (!KEY_()) { if (p.action !== 'claim') throw new Error('This server isn’t set up yet. Finish setting it up in the app.'); return Object.assign({ ok: true }, claim_(p)); }
+      if (String(p.key || '') !== KEY_()) throw new Error('Wrong access key.');
+    }
+    // this business moved to its own server: every phone is told where to go (and switches by itself)
+    const moved = PropertiesService.getScriptProperties().getProperty('MOVED_TO');
+    if (moved && ['moveOut', 'moveUndo', 'movePush'].indexOf(String(p.action)) < 0) { const e = new Error('This business moved to its own server.'); e.code = 'moved'; e.moved = JSON.parse(moved); throw e; }
+    p.__web = !!internal; // the website (not the Android app)
+    const date = parseYmd_(p.date) || todayParts_();
+    let out, me;
+    switch (p.action) {
+      case 'ping': {
+        usersBook_();
+        ensureDailyTrigger_();
+        ensureTemplate_();
+        out = { folder: saveFolder_().getName(), count: listFiles_().length };
+        break;
+      }
+      case 'login': out = login_(p); ensureDailyTrigger_(); try { ensureTemplate_(); } catch (e) {} break;
+      case 'moveHello': out = moveHello_(); break;
+      case 'moveOut': me = auth_(p, 'master'); out = moveOut_(p); break;
+      case 'moveIn': out = moveIn_(p); break;
+      case 'moveDone': me = auth_(p, 'master'); out = moveDone_(p); break;
+      case 'movePush': me = auth_(p, 'master'); out = movePush_(p); break;
+      case 'firstAdmin': out = firstAdmin_(p); break;
+      case 'moveUndo': me = auth_(p, 'master'); PropertiesService.getScriptProperties().deleteProperty('MOVED_TO'); out = {}; break;
+      case 'logout': PropertiesService.getScriptProperties().deleteProperty('tok_' + String(p.token || '')); out = {}; break;
+      case 'connectInfo': me = auth_(p, true); if (!isAdm_(me)) throw new Error('Only an admin can show the setup code.'); out = { script: ScriptApp.getService().getUrl(), key: KEY_() }; break;
+      case 'me': me = auth_(p); out = { user: pub_(me), settings: settingsOut_(me), prefs: isAdm_(me) ? getPrefs_(me.u) : null, perms: perms_(me) }; break;
+      case 'savePrefs': me = auth_(p, true); if (!can_(me, 'rapid')) throw new Error('The master admin has hidden this section.'); out = { prefs: savePrefs_(me.u, p) }; break;
+      case 'saveVisibility': me = auth_(p, 'master'); out = { visibility: saveVisibility_(p), perms: perms_(me) }; break;
+      case 'fetchDoc': me = auth_(p, true); out = fetchDoc_(p); break;
+      case 'saveSettings': me = auth_(p, true); saveSettings_(p, me); out = { settings: settingsOut_(me) }; break;
+      case 'users': me = auth_(p, true); needSec_(me, 'users'); out = { users: readUsers_().map(pub_) }; break;
+      case 'saveUser': me = auth_(p, true); needSec_(me, 'users'); out = { users: saveUser_(p, me) }; break;
+      case 'deleteUser': me = auth_(p, true); needSec_(me, 'users'); out = { users: deleteUser_(p, me) }; break;
+      case 'appUpdate': me = auth_(p); out = appUpdate_(); break;
+      case 'saveAppLinks': me = auth_(p, true); out = { appLinks: saveAppLinks_(p), appQr: appGo_() }; break;
+      case 'changePassword': me = auth_(p); changePassword_(p, me); out = {}; break;
+      case 'list': auth_(p, true); out = { files: listFiles_() }; break;
+      case 'today': me = auth_(p, 'editor'); out = findToday_(date, p.create === '1' || p.create === true, p.auto === '1' || p.auto === true, me); break;
+      case 'get': {
+        me = auth_(p, 'editor');
+        out = readDoc_(p.id, p.sheet, date);
+        if (!isAdm_(me) && !out.isToday) throw new Error('Only admins can open documents from other days.');
+        break;
+      }
+      case 'add': me = auth_(p, 'editor'); out = writeRow_(p, 'add', date, me); break;
+      case 'update': me = auth_(p, 'editor'); out = writeRow_(p, 'update', date, me); break; // Level 2: today's sheet only (checked in writeRow_)
+      case 'delete': me = auth_(p, true); out = writeRow_(p, 'delete', date, me); break;
+      case 'columns': auth_(p, true); out = editColumns_(p, date); break;
+      case 'submit': me = auth_(p, true); out = submitDay_(p, date, me); break;
+      case 'photo': me = auth_(p, 'editor'); out = sendPhoto_(p, date, me); break;
+      default:
+        if (/^tc[A-Z]/.test(String(p.action || ''))) { me = auth_(p); out = tcRoute_(p, me); break; }
+        throw new Error('Unknown action.');
+    }
+    return Object.assign({ ok: true }, out);
+  } catch (err) {
+    return { ok: false, error: String(err && err.message ? err.message : err), code: err && err.code ? err.code : undefined, moved: err && err.moved ? err.moved : undefined };
+  }
+}
+
+function json_(o) {
+  return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
+}
+
+/* ---------------- folder + files ---------------- */
+
+// Doc Search's home: holds the Doc Search Users sheet.
+function folder_() {
+  if (SETTINGS.FOLDER_ID && SETTINGS.FOLDER_ID.indexOf('PASTE') !== 0) {
+    try { return DriveApp.getFolderById(SETTINGS.FOLDER_ID); }
+    catch (e) { throw new Error('The helper script cannot open the folder. Check FOLDER_ID.'); }
+  }
+  // Doc Search's own folder in your Drive, made the first time it's needed.
+  const props = PropertiesService.getScriptProperties();
+  const id = props.getProperty('FOLDER_ID');
+  if (id) { try { const f = DriveApp.getFolderById(id); if (!f.isTrashed()) return f; } catch (e) {} }
+  const it = DriveApp.getRootFolder().getFoldersByName('Doc Search');
+  const f = it.hasNext() ? it.next() : DriveApp.getRootFolder().createFolder('Doc Search');
+  props.setProperty('FOLDER_ID', f.getId());
+  return f;
+}
+function folderId_() { return folder_().getId(); }
+// Where new documents go: the folder an admin entered in Settings, or the home folder.
+function folderIdFromLink_(link) {
+  const m = String(link || '').match(/\/folders\/([\w-]{10,})/) || String(link || '').match(/[?&]id=([\w-]{10,})/);
+  return m ? m[1] : (/^[\w-]{20,}$/.test(String(link || '').trim()) ? String(link).trim() : '');
+}
+// New documents go where the admins' "Documents to search" links point:
+// a folder link if there is one, otherwise the folder of a linked document (if we can add files there).
+function saveFolder_() {
+  let docs = [];
+  try { docs = getSettings_().docs; } catch (e) {}
+  for (let i = 0; i < docs.length; i++) {
+    const m = String(docs[i]).match(/\/folders\/([\w-]{10,})/);
+    if (m) { try { const f = DriveApp.getFolderById(m[1]); if (!f.isTrashed() && canAddTo_(f)) return f; } catch (e) {} }
+  }
+  const ids = linkedSheetIds_();
+  for (let i = ids.length - 1; i >= 0; i--) {
+    try { const parents = DriveApp.getFileById(ids[i]).getParents(); if (parents.hasNext()) { const f = parents.next(); if (canAddTo_(f)) return f; } } catch (e) {}
+  }
+  return folder_();
+}
+function canAddTo_(folder) {
+  try {
+    const me = Session.getEffectiveUser();
+    if (folder.getOwner() && folder.getOwner().getEmail() === me.getEmail()) return true;
+    const a = folder.getAccess(me);
+    return a === DriveApp.Permission.OWNER || a === DriveApp.Permission.EDIT || a === DriveApp.Permission.ORGANIZER || a === DriveApp.Permission.FILE_ORGANIZER;
+  } catch (e) { return false; }
+}
+// The links Search should read: folder links are opened up into the documents inside them.
+function searchDocs_(docs) {
+  const out = [], seen = {};
+  (docs || []).forEach(function (link) {
+    const m = String(link).match(/\/folders\/([\w-]{10,})/);
+    if (!m) { if (!seen[link]) { seen[link] = true; out.push(link); } return; }
+    try {
+      const it = DriveApp.getFolderById(m[1]).getFiles();
+      let n = 0;
+      while (it.hasNext() && n < 200) {
+        const f = it.next(); n++;
+        if (f.isTrashed() || f.getName() === USERS_BOOK_NAME || f.getName() === TEMPLATE_NAME_) continue;
+        const type = f.getMimeType(), id = f.getId();
+        let url = '';
+        if (type === MimeType.GOOGLE_SHEETS) url = 'https://docs.google.com/spreadsheets/d/' + id + '/edit';
+        else if (type === MimeType.GOOGLE_DOCS) url = 'https://docs.google.com/document/d/' + id + '/edit';
+        else if (/spreadsheetml|wordprocessingml|csv/.test(type)) url = 'https://drive.google.com/file/d/' + id + '/view';
+        if (url && !seen[id]) { seen[id] = true; out.push(url); }
+      }
+    } catch (e) {}
+  });
+  // drop direct links that a folder already covered
+  return out.filter(function (u, i) { const m = u.match(/\/d\/([\w-]{20,})/); return !m || out.findIndex(function (x) { return x.indexOf(m[1]) >= 0; }) === i; });
+}
+// What a signed-in person gets: document links only for those allowed to see them.
+function settingsOut_(me) {
+  const s = getSettings_();
+  const out = { days: s.days, dateCol: s.dateCol, docCount: searchDocs_(s.docs).length };
+  if (can_(me, 'docs')) out.docs = s.docs;
+  if (can_(me, 'columns')) out.columns = s.columns;
+  if (can_(me, 'email')) { out.emails = s.emails; out.sender = s.sender; out.senderName = s.senderName; }
+  if (can_(me, 'photos')) out.photoEmail = s.photoEmail;
+  if (can_(me, 'senddays')) { out.sendDays = s.sendDays; out.sendHour = s.sendHour; }
+  if (me) { out.sendDaysAll = s.sendDays.length === 7 && s.sendHour === ''; out.sendAt = s.sendHour === '' ? '' : hourLabel_(+s.sendHour); out.sendNow = sendNowOk_(s); out.sendDayNames = s.sendDays.split('').map(function (d) { return DAY_NAMES_[+d]; }); out.queued = submitQueue_().length; }
+  if (me) { out.photoPhone = s.photoPhone; out.photoEmailOn = !!s.photoEmail; out.photoWhen = s.photoWhen; }
+  if (me && me.role === 'master') out.visibility = visibility_();
+  if (me) { out.appQr = appQrOk_(me) ? appGo_() : ''; if (isAdm_(me)) { out.appLinks = appLinks_(); try { out.appLinks.apk = appApk_().name; out.appLinks.own = appOwn_(out.appLinks.android) && !!out.appLinks.apk; } catch (e) { out.appLinks.apk = ''; } } }
+  return out;
+}
+function saveVisibility_(p) {
+  const v = visibility_();
+  SECTIONS_.forEach(function (k) { if (p.vis && p.vis[k] !== undefined) v[k] = !!p.vis[k]; });
+  const st = settingsSheet_(), last = st.getLastRow();
+  const keys = last >= 2 ? st.getRange(2, 1, last - 1, 1).getDisplayValues().map(function (r) { return r[0]; }) : [];
+  const i = keys.indexOf('visibility');
+  const row = i >= 0 ? i + 2 : last + 1;
+  st.getRange(row, 1, 1, 2).setNumberFormat('@').setValues([['visibility', JSON.stringify(v)]]);
+  return v;
+}
+function needSec_(me, sec) { if (!can_(me, sec)) throw new Error('The master admin has hidden this section.'); }
+
+// Downloads search document number p.doc for the signed-in person, so links never reach phones.
+function exportUrl_(u) {
+  let m;
+  u = String(u || '').trim();
+  if ((m = u.match(/docs\.google\.com\/spreadsheets\/d\/e\/([\w-]+)/))) return 'https://docs.google.com/spreadsheets/d/e/' + m[1] + '/pub?output=xlsx';
+  if ((m = u.match(/docs\.google\.com\/spreadsheets\/(?:u\/\d+\/)?d\/([\w-]+)/))) return 'https://docs.google.com/spreadsheets/d/' + m[1] + '/export?format=xlsx';
+  if ((m = u.match(/docs\.google\.com\/document\/d\/e\/([\w-]+)/))) return 'https://docs.google.com/document/d/e/' + m[1] + '/pub?output=docx';
+  if ((m = u.match(/docs\.google\.com\/document\/(?:u\/\d+\/)?d\/([\w-]+)/))) return 'https://docs.google.com/document/d/' + m[1] + '/export?format=docx';
+  if ((m = u.match(/drive\.google\.com\/(?:file\/(?:u\/\d+\/)?d\/|open\?id=|uc\?(?:.*&)?id=)([\w-]+)/))) return 'https://drive.google.com/uc?export=download&confirm=t&id=' + m[1];
+  if (/dropbox\.com/.test(u)) return u.replace(/([?&])dl=0/, '$1dl=1').replace(/^(?!.*[?&]dl=)(.*)$/, function (x) { return x + (x.indexOf('?') >= 0 ? '&' : '?') + 'dl=1'; });
+  if (/(^|\/\/)(1drv\.ms|onedrive\.live\.com)\//i.test(u)) return 'https://api.onedrive.com/v1.0/shares/u!' + Utilities.base64EncodeWebSafe(u).replace(/=+$/, '') + '/root/content';
+  if (/\.sharepoint\.com\//i.test(u) && !/[?&]download=1/.test(u)) return u + (u.indexOf('?') >= 0 ? '&' : '?') + 'download=1';
+  return /^https?:\/\//i.test(u) ? u : 'https://' + u;
+}
+function fetchDoc_(p) {
+  const list = searchDocs_(getSettings_().docs), i = Math.floor(+p.doc);
+  if (!(i >= 0 && i < list.length)) throw new Error('That document is no longer in the list.');
+  const url = exportUrl_(list[i]);
+  const opts = { followRedirects: true, muteHttpExceptions: true, headers: {} };
+  if (/^https:\/\/(docs|drive)\.google\.com\//i.test(url)) opts.headers.Authorization = 'Bearer ' + ScriptApp.getOAuthToken();
+  const r = UrlFetchApp.fetch(url, opts), code = r.getResponseCode();
+  if (code === 401 || code === 403) throw new Error('Access denied for document ' + (i + 1) + '. Ask the master admin to check its sharing.');
+  if (code === 404) throw new Error('Document ' + (i + 1) + ' was not found. Ask the master admin to check the link.');
+  if (code >= 400) throw new Error('Document ' + (i + 1) + ' answered with error ' + code + '.');
+  const h = r.getAllHeaders(), cd = String(h['Content-Disposition'] || h['content-disposition'] || '');
+  let name = '', m = cd.match(/filename\*=(?:UTF-8'')?([^;]+)/i);
+  if (m) { try { name = decodeURIComponent(m[1].trim().replace(/"/g, '')); } catch (x) {} }
+  if (!name) { m = cd.match(/filename="?([^";]+)"?/i); if (m) name = m[1]; }
+  return { b64: Utilities.base64Encode(r.getContent()), name: name || ('Document ' + (i + 1)) };
+}
+// Google Sheets named in the admins' document links.
+function linkedSheetIds_() {
+  let docs = [];
+  try { docs = getSettings_().docs; } catch (e) {}
+  const ids = [];
+  docs.forEach(function (u) {
+    const m = String(u).match(/\/spreadsheets\/(?:u\/\d+\/)?d\/([\w-]{20,})/) || String(u).match(/[?&]id=([\w-]{20,})/) || String(u).match(/\/file\/d\/([\w-]{20,})/);
+    if (m && ids.indexOf(m[1]) < 0) ids.push(m[1]);
+  });
+  return ids;
+}
+
+function listFiles_() {
+  const files = [], seen = {};
+  const folders = [saveFolder_()];
+  if (folders[0].getId() !== folderId_()) folders.push(folder_());
+  folders.forEach(function (folder) {
+    const it = folder.getFilesByType(MimeType.GOOGLE_SHEETS);
+    while (it.hasNext() && files.length < 500) {
+      const f = it.next();
+      if (f.isTrashed() || f.getName() === USERS_BOOK_NAME || f.getName() === TEMPLATE_NAME_ || seen[f.getId()]) continue;
+      seen[f.getId()] = true;
+      files.push({ id: f.getId(), name: f.getName(), updated: f.getLastUpdated().getTime() });
+    }
+  });
+  // plus the Google Sheets in the admins' document links (they can live anywhere)
+  linkedSheetIds_().forEach(function (id) {
+    if (seen[id]) return;
+    try {
+      const f = DriveApp.getFileById(id);
+      if (f.isTrashed() || f.getMimeType() !== MimeType.GOOGLE_SHEETS || f.getName() === USERS_BOOK_NAME) return;
+      seen[id] = true;
+      files.push({ id: id, name: f.getName(), updated: f.getLastUpdated().getTime(), linked: true });
+    } catch (e) { /* no access to that link */ }
+  });
+  files.sort(function (a, b) { return b.updated - a.updated; });
+  return files;
+}
+
+function checkInFolder_(id) {
+  if (linkedSheetIds_().indexOf(id) >= 0) return;
+  const ok = [folderId_(), saveFolder_().getId()];
+  const parents = DriveApp.getFileById(id).getParents();
+  while (parents.hasNext()) if (ok.indexOf(parents.next().getId()) >= 0) return;
+  throw new Error('That document isn’t one of your saved documents. Add its link in Settings first.');
+}
+
+/* ---------------- dates ---------------- */
+
+function todayParts_() {
+  const tz = Session.getScriptTimeZone();
+  const s = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd');
+  return parseYmd_(s);
+}
+function parseYmd_(s) {
+  const m = String(s || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  return m ? { y: +m[1], m: +m[2], d: +m[3] } : null;
+}
+const MONTHS_ = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+
+function normName_(s) {
+  return String(s).toLowerCase()
+    .replace(/['’‘](\d{2})(?!\d)/g, ' 20$1')
+    .replace(/(\d)(st|nd|rd|th)\b/g, '$1')
+    .replace(/,/g, ' ')
+    .replace(/[\s\/._\\]+/g, '-');
+}
+
+// Every common way of writing the date in a file or tab name.
+function dateKeys_(t) {
+  const Y = String(t.y), YY = Y.slice(2), M = String(t.m), D = String(t.d);
+  const MM = ('0' + M).slice(-2), DD = ('0' + D).slice(-2);
+  const mon = MONTHS_[t.m - 1], mo = mon.slice(0, 3), sept = t.m === 9 ? ['sept'] : [];
+  const keys = [];
+  [M, MM].forEach(function (m) { [D, DD].forEach(function (d) {
+    keys.push(m + '-' + d + '-' + Y, m + '-' + d + '-' + YY);
+  }); });
+  keys.push(Y + '-' + MM + '-' + DD, Y + '-' + M + '-' + D, MM + DD + Y, MM + DD + YY, Y + MM + DD);
+  [mon, mo].concat(sept).forEach(function (n) {
+    [D, DD].forEach(function (d) {
+      keys.push(n + '-' + d + '-' + Y, d + '-' + n + '-' + Y, n + '-' + d + '-' + YY);
+    });
+  });
+  return keys;
+}
+// Dates written without a year (like "11-28" or "Nov 28"): only count when no year follows.
+function shortKeys_(t) {
+  const M = String(t.m), D = String(t.d), MM = ('0' + M).slice(-2), DD = ('0' + D).slice(-2);
+  const mon = MONTHS_[t.m - 1], keys = [];
+  [M, MM].forEach(function (m) { [D, DD].forEach(function (d) { keys.push(m + '-' + d); }); });
+  [mon, mon.slice(0, 3)].concat(t.m === 9 ? ['sept'] : []).forEach(function (n) { [D, DD].forEach(function (d) { keys.push(n + '-' + d, d + '-' + n); }); });
+  return keys;
+}
+function matchesDate_(name, t) {
+  const n = '-' + normName_(name) + '-';
+  const hit = function (k, noYear) {
+    let i = n.indexOf(k);
+    while (i >= 0) {
+      const before = n.charAt(i - 1), rest = n.slice(i + k.length);
+      const ok = !/[0-9a-z]/.test(before) && !/^[0-9a-z]/.test(rest) && !(noYear && /^-\d/.test(rest)) && !(noYear && /\d-$/.test(n.slice(0, i)));
+      if (ok) return true;
+      i = n.indexOf(k, i + 1);
+    }
+    return false;
+  };
+  return dateKeys_(t).some(function (k) { return hit(k, false); }) ||
+    shortKeys_(t).some(function (k) { return hit(k, true); });
+}
+function looksDated_(name) {
+  const n = normName_(name);
+  return /\d{1,4}-\d{1,2}-\d{2,4}/.test(n) || /\b\d{6,8}\b/.test(n.replace(/-/g, ' ')) ||
+    new RegExp('(' + MONTHS_.map(function (m) { return m.slice(0, 3); }).join('|') + ')[a-z]*-\\d{1,2}').test(n);
+}
+
+/* ---------------- find / create today's document ---------------- */
+/*
+ * Supported layouts, checked in this order:
+ *  1. One document per MONTH (named like "November 2026"), with a TAB per day ("1", "Nov 28", "11-28", "Sat 28"...).
+ *  2. One document per DAY (named with the full date, like "11-28-2026 Log").
+ *  3. Any document with a tab named with today's full date.
+ * When today's sheet is missing it is created: a new day tab copies the previous day's tab;
+ * a new month document copies last month's document (keeping one day tab as the layout).
+ * If the folder has nothing to copy, a month document is made from "Columns for new sheets".
+ */
+const WEEKDAYS_ = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+const MON_RX_ = '(' + MONTHS_.join('|') + '|sept|' + MONTHS_.map(function (m) { return m.slice(0, 3); }).join('|') + ')';
+
+function looksFullDate_(name) {
+  const n = normName_(name);
+  return /(^|[^0-9])\d{1,4}-\d{1,2}-\d{2,4}([^0-9]|$)/.test(n) ||
+    new RegExp(MON_RX_ + '-\\d{1,2}(-|$)').test(n) || new RegExp('(^|-)\\d{1,2}-' + MON_RX_ + '(-|$)').test(n);
+}
+function monthOf_(name) {
+  if (looksFullDate_(name)) return null;
+  const n = normName_(name);
+  let m = n.match(new RegExp('(^|[^a-z])' + MON_RX_ + '[a-z]*-(\\d{4}|\\d{2})([^0-9]|$)'));
+  if (m) { const k = m[2] === 'sept' ? 8 : MONTHS_.findIndex(function (x) { return x.slice(0, 3) === m[2].slice(0, 3); }); let y = +m[3]; if (y < 100) y += 2000; return { y: y, m: k + 1 }; }
+  m = n.match(/(^|[^0-9])(\d{4})-(\d{1,2})([^0-9]|$)/);
+  if (m && +m[3] >= 1 && +m[3] <= 12) return { y: +m[2], m: +m[3] };
+  m = n.match(/(^|[^0-9])(\d{1,2})-(\d{4})([^0-9]|$)/);
+  if (m && +m[2] >= 1 && +m[2] <= 12) return { y: +m[3], m: +m[2] };
+  return null;
+}
+function matchesMonth_(name, t) { const m = monthOf_(name); return !!m && m.y === t.y && m.m === t.m; }
+
+// Day number a tab stands for: "28", "Day 28", "Sat 28", "28th", "11-28", "Nov 28", "11/28/2026".
+function tabDay_(name) {
+  const n = normName_(name);
+  let m = n.match(/^(?:[a-z]+-)?0?(\d{1,2})$/);
+  if (m && +m[1] >= 1 && +m[1] <= 31) return +m[1];
+  m = n.match(/^(?:[a-z]+-)?(\d{1,2})-(\d{1,2})(?:-\d{2,4})?$/);
+  if (m && +m[1] <= 12 && +m[2] >= 1 && +m[2] <= 31) return +m[2];
+  m = n.match(/^\d{4}-\d{1,2}-(\d{1,2})$/);
+  if (m) return +m[1];
+  m = n.match(new RegExp('^(?:[a-z]+-)?' + MON_RX_ + '[a-z]*-0?(\\d{1,2})(?:-\\d{2,4})?$'));
+  if (m) return +m[2];
+  return null;
+}
+function isTodayTab_(tabName, docName, t) {
+  if (matchesDate_(tabName, t)) return true;
+  return matchesMonth_(docName, t) && tabDay_(tabName) === t.d;
+}
+
+// Name a new day tab in the same style as an earlier one.
+function renameDay_(name, t) {
+  const m = name.match(/^(\s*)([A-Za-z]+\.?\s+)?(0?)(\d{1,2})(st|nd|rd|th)?(\s*)$/);
+  if (m) {
+    let pre = m[2] || '';
+    const w = pre.trim().replace('.', '').toLowerCase();
+    const wi = WEEKDAYS_.findIndex(function (x) { return x === w || x.slice(0, 3) === w; });
+    const mi = MONTHS_.findIndex(function (x) { return x === w || x.slice(0, 3) === w || (x === 'september' && w === 'sept'); });
+    if (wi < 0 && mi >= 0) {
+      const word = pre.trim().replace('.', '');
+      let nm = MONTHS_[t.m - 1];
+      if (word.length <= 4 && MONTHS_.indexOf(word.toLowerCase()) < 0) nm = nm.slice(0, 3);
+      if (word === word.toUpperCase()) nm = nm.toUpperCase(); else if (/^[A-Z]/.test(word)) nm = nm.charAt(0).toUpperCase() + nm.slice(1);
+      pre = pre.replace(/[A-Za-z]+/, nm);
+    }
+    if (wi >= 0) {
+      const word = pre.trim().replace('.', '');
+      let nw = WEEKDAYS_[new Date(t.y, t.m - 1, t.d).getDay()];
+      if (word.length <= 3) nw = nw.slice(0, 3);
+      if (word === word.toUpperCase()) nw = nw.toUpperCase(); else if (/^[A-Z]/.test(word)) nw = nw.charAt(0).toUpperCase() + nw.slice(1);
+      pre = pre.replace(/[A-Za-z]+/, nw);
+    }
+    const day = m[3] === '0' ? ('0' + t.d).slice(-2) : String(t.d);
+    const suf = m[5] ? (t.d % 10 === 1 && t.d !== 11 ? 'st' : t.d % 10 === 2 && t.d !== 12 ? 'nd' : t.d % 10 === 3 && t.d !== 13 ? 'rd' : 'th') : '';
+    return m[1] + pre + day + suf + m[6];
+  }
+  const md = name.match(/(\d{1,2})([-\/._])(\d{1,2})(?![-\/._]?\d)/);
+  if (md && !/\d{1,2}[-\/._]\d{1,2}[-\/._]\d{2,4}/.test(name)) {
+    const pad = function (v, orig) { return /^0\d/.test(orig) ? ('0' + v).slice(-2) : String(v); };
+    return name.replace(md[0], pad(t.m, md[1]) + md[2] + pad(t.d, md[3]));
+  }
+  if (looksDated_(name)) return renameDate_(name, t);
+  return String(t.d);
+}
+
+// Name a new month document in the same style as last month's.
+function renameMonth_(name, t) {
+  const Y = String(t.y);
+  let m = name.match(new RegExp('\\b' + MON_RX_ + '\\b', 'i'));
+  if (m) {
+    const word = m[1];
+    let nw = MONTHS_[t.m - 1];
+    if (MONTHS_.indexOf(word.toLowerCase()) < 0) nw = nw.slice(0, 3);
+    if (word === word.toUpperCase()) nw = nw.toUpperCase(); else if (/^[A-Z]/.test(word)) nw = nw.charAt(0).toUpperCase() + nw.slice(1);
+    let out = name.replace(word, nw);
+    if (/\b(19|20)\d{2}\b/.test(out)) out = out.replace(/\b(19|20)\d{2}\b/, Y);
+    else out = out.replace(new RegExp('(' + nw + '\\W+)\\d{2}\\b'), '$1' + Y.slice(2));
+    return out;
+  }
+  m = name.match(/\b(\d{1,2})([-\/._ ])(\d{4})\b/);
+  if (m) return name.replace(m[0], (m[1].length === 2 ? ('0' + t.m).slice(-2) : t.m) + m[2] + Y);
+  m = name.match(/\b(\d{4})([-\/._ ])(\d{1,2})\b/);
+  if (m) return name.replace(m[0], Y + m[2] + (m[3].length === 2 ? ('0' + t.m).slice(-2) : t.m));
+  return MONTHS_[t.m - 1].charAt(0).toUpperCase() + MONTHS_[t.m - 1].slice(1) + ' ' + Y;
+}
+
+function findExistingToday_(t, files) {
+  // 1) month document with today's tab
+  const months = files.filter(function (f) { return matchesMonth_(f.name, t); });
+  for (let i = 0; i < months.length; i++) {
+    const ss = SpreadsheetApp.openById(months[i].id);
+    const tab = ss.getSheets().filter(function (s) { return isTodayTab_(s.getName(), months[i].name, t); })[0];
+    if (tab) return readDoc_(months[i].id, tab.getName(), t);
+  }
+  // 2) a document per day
+  for (let i = 0; i < files.length; i++) {
+    if (matchesDate_(files[i].name, t)) {
+      const ss = SpreadsheetApp.openById(files[i].id);
+      const tab = ss.getSheets().filter(function (s) { return matchesDate_(s.getName(), t); })[0] || ss.getSheets()[0];
+      return readDoc_(files[i].id, tab.getName(), t);
+    }
+  }
+  // 3) a tab with today's full date in any recent document
+  for (let i = 0; i < Math.min(files.length, 40); i++) {
+    const ss = SpreadsheetApp.openById(files[i].id);
+    const tab = ss.getSheets().filter(function (s) { return matchesDate_(s.getName(), t); })[0];
+    if (tab) return readDoc_(files[i].id, tab.getName(), t);
+  }
+  return null;
+}
+
+// Weekdays that never get a sheet (for example Sundays), learned from the newest month document.
+function closedWeekdays_(files) {
+  const months = files.filter(function (f) { return monthOf_(f.name); }).sort(function (a, b) {
+    const x = monthOf_(a.name), y = monthOf_(b.name); return (y.y * 12 + y.m) - (x.y * 12 + x.m);
+  });
+  for (let i = 0; i < Math.min(months.length, 2); i++) {
+    const mo = monthOf_(months[i].name);
+    const days = SpreadsheetApp.openById(months[i].id).getSheets().map(function (s) { return tabDay_(s.getName()); }).filter(function (d) { return d !== null; });
+    if (days.length < 10) continue;
+    const seen = {}; days.forEach(function (d) { seen[new Date(mo.y, mo.m - 1, d).getDay()] = true; });
+    return [0, 1, 2, 3, 4, 5, 6].filter(function (w) { return !seen[w]; });
+  }
+  return [0]; // not enough history yet: closed on Sundays
+}
+
+function findToday_(t, create, auto, me) {
+  let files = listFiles_();
+  const found = findExistingToday_(t, files);
+  if (found) return Object.assign({ found: true }, found);
+  const monthDoc = files.filter(function (f) { return matchesMonth_(f.name, t); })[0];
+  const closed = closedWeekdays_(files).indexOf(new Date(t.y, t.m - 1, t.d).getDay()) >= 0;
+  if (!create || (auto && closed)) return { found: false, closed: closed, weekday: WEEKDAYS_[new Date(t.y, t.m - 1, t.d).getDay()], monthDoc: monthDoc ? monthDoc.name : null };
+  // a sheet for a day off (like Sunday) is only made when an admin asks for it in Settings
+  if (closed && me && !(isAdm_(me) && can_(me, 'dayoff'))) throw new Error('Only an admin can make a sheet for a day off. Ask an admin to use Settings → Work on a day off.');
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(25000);
+  try {
+    files = listFiles_();
+    const again = findExistingToday_(t, files);
+    if (again) return Object.assign({ found: true }, again);
+
+    // A) this month's document exists: add today's tab
+    const thisMonth = files.filter(function (f) { return matchesMonth_(f.name, t); })[0];
+    if (thisMonth) {
+      const ss = SpreadsheetApp.openById(thisMonth.id);
+      const tab = addDayTab_(ss, t);
+      refreshTemplate_(tab);
+      return Object.assign({ found: true, created: 'tab' }, readDoc_(thisMonth.id, tab.getName(), t));
+    }
+    // B) earlier month documents exist: copy the newest one for this month
+    const months = files.filter(function (f) { return monthOf_(f.name); }).sort(function (a, b) {
+      const x = monthOf_(a.name), y = monthOf_(b.name); return (y.y * 12 + y.m) - (x.y * 12 + x.m);
+    });
+    if (months.length) {
+      const src = DriveApp.getFileById(months[0].id);
+      const copy = src.makeCopy(renameMonth_(months[0].name, t), saveFolder_());
+      try { copy.setSharing(src.getSharingAccess(), src.getSharingPermission()); } catch (e) {}
+      const ss = SpreadsheetApp.openById(copy.getId());
+      const sheets = ss.getSheets();
+      let keep = sheets[sheets.length - 1], best = -1;
+      sheets.forEach(function (s) { const d = tabDay_(s.getName()); if (d !== null && d > best) { best = d; keep = s; } });
+      sheets.slice().forEach(function (s) { if (s.getSheetId() !== keep.getSheetId()) ss.deleteSheet(s); });
+      keep.setName(renameDay_(keep.getName(), t));
+      clearData_(keep);
+      updateDateCells_(keep, t);
+      refreshTemplate_(keep);
+      addSearchDoc_(copy.getId());
+      return Object.assign({ found: true, created: 'month' }, readDoc_(copy.getId(), keep.getName(), t));
+    }
+    // C) the older layouts: copy the newest daily document / dated tab
+    if (files.length) {
+      const latest = SpreadsheetApp.openById(files[0].id);
+      const datedTabs = latest.getSheets().filter(function (s) { return looksDated_(s.getName()); });
+      if (!looksDated_(files[0].name) && datedTabs.length) {
+        const src = datedTabs[datedTabs.length - 1];
+        const copy = src.copyTo(latest);
+        copy.setName(renameDate_(src.getName(), t));
+        latest.setActiveSheet(copy); latest.moveActiveSheet(latest.getSheets().length);
+        clearData_(copy);
+        updateDateCells_(copy, t);
+        return Object.assign({ found: true, created: 'tab' }, readDoc_(latest.getId(), copy.getName(), t));
+      }
+      if (looksDated_(files[0].name)) {
+        const src = DriveApp.getFileById(files[0].id);
+        const file = src.makeCopy(renameDate_(files[0].name, t), saveFolder_());
+        try { file.setSharing(src.getSharingAccess(), src.getSharingPermission()); } catch (e) {}
+        const ss = SpreadsheetApp.openById(file.getId());
+        ss.getSheets().forEach(function (sh) { clearData_(sh); updateDateCells_(sh, t); });
+        addSearchDoc_(file.getId());
+        return Object.assign({ found: true, created: 'day' }, readDoc_(file.getId(), ss.getSheets()[0].getName(), t));
+      }
+    }
+    // D) nothing to copy: start this month's document from the saved blank template
+    const tplSheet = templateSheet_();
+    if (tplSheet) {
+      const nss = SpreadsheetApp.create(renameMonth_(PropertiesService.getScriptProperties().getProperty('TEMPLATE_MONTH_NAME') || '', t));
+      DriveApp.getFileById(nss.getId()).moveTo(saveFolder_());
+      const day = tplSheet.copyTo(nss);
+      nss.getSheets().forEach(function (s) { if (s.getSheetId() !== day.getSheetId()) nss.deleteSheet(s); });
+      day.setName(t.m + '/' + t.d);
+      clearData_(day);
+      updateDateCells_(day, t);
+      addSearchDoc_(nss.getId());
+      return Object.assign({ found: true, created: 'month' }, readDoc_(nss.getId(), day.getName(), t));
+    }
+    // E) no template either: start a month document from the admin's column list
+    const cols = String(getSettings_().columns || '').split(/\s*,\s*/).filter(String);
+    if (!cols.length) throw new Error('There’s no earlier sheet to copy. An admin needs to fill in “Columns for new sheets” in Settings first.');
+    const ss = SpreadsheetApp.create(renameMonth_('', t));
+    DriveApp.getFileById(ss.getId()).moveTo(saveFolder_());
+    const sh = ss.getSheets()[0];
+    sh.setName(String(t.d));
+    sh.getRange(1, 1, 1, cols.length).setValues([cols]).setFontWeight('bold');
+    sh.setFrozenRows(1);
+    addSearchDoc_(ss.getId());
+    return Object.assign({ found: true, created: 'month' }, readDoc_(ss.getId(), sh.getName(), t));
+  } finally { lock.releaseLock(); }
+}
+
+// Adds today's tab to a month document, copying the closest earlier day.
+/* ---------------- the saved blank day (template) ---------------- */
+// A blank copy of the latest day's layout (logo, legend, columns, formatting), kept in the
+// Doc Search folder as "Doc Search blank day". Used when there's no earlier sheet to copy.
+const TEMPLATE_NAME_ = 'Doc Search blank day';
+function templateBook_(make) {
+  const props = PropertiesService.getScriptProperties(), id = props.getProperty('TEMPLATE_ID');
+  if (id) { try { const f = DriveApp.getFileById(id); if (!f.isTrashed()) return SpreadsheetApp.openById(id); } catch (e) {} }
+  const it = folder_().getFilesByName(TEMPLATE_NAME_);
+  if (it.hasNext()) { const f = it.next(); props.setProperty('TEMPLATE_ID', f.getId()); return SpreadsheetApp.openById(f.getId()); }
+  if (!make) return null;
+  const ss = SpreadsheetApp.create(TEMPLATE_NAME_);
+  DriveApp.getFileById(ss.getId()).moveTo(folder_());
+  props.setProperty('TEMPLATE_ID', ss.getId());
+  return ss;
+}
+function templateSheet_() {
+  try { const b = templateBook_(false); if (!b) return null; return b.getSheetByName('Blank day') || null; } catch (e) { return null; }
+}
+// Saves a blank copy of this day's sheet as the template.
+function refreshTemplate_(daySheet) {
+  try {
+    const b = templateBook_(true);
+    const copy = daySheet.copyTo(b);
+    const old = b.getSheetByName('Blank day');
+    if (old) b.deleteSheet(old);
+    b.getSheets().forEach(function (s) { if (s.getSheetId() !== copy.getSheetId()) b.deleteSheet(s); });
+    copy.setName('Blank day');
+    clearData_(copy);
+    try { PropertiesService.getScriptProperties().setProperty('TEMPLATE_MONTH_NAME', daySheet.getParent().getName()); } catch (e) {}
+  } catch (e) { console.log('Could not save the blank day: ' + e.message); }
+}
+// Makes the template from the newest day sheet if there isn't one yet.
+function ensureTemplate_() {
+  if (templateSheet_()) return;
+  try {
+    const files = listFiles_();
+    const months = files.filter(function (f) { return monthOf_(f.name); }).sort(function (a, b) { const x = monthOf_(a.name), y = monthOf_(b.name); return (y.y * 12 + y.m) - (x.y * 12 + x.m); });
+    if (!months.length) return;
+    const ss = SpreadsheetApp.openById(months[0].id);
+    let best = null, bd = -1;
+    ss.getSheets().forEach(function (s) { const d = tabDay_(s.getName()); if (d !== null && d > bd) { bd = d; best = s; } });
+    if (best) refreshTemplate_(best);
+  } catch (e) { console.log('Could not make the blank day: ' + e.message); }
+}
+
+function addDayTab_(ss, t) {
+  const sheets = ss.getSheets();
+  let tpl = null, tplDay = -1, after = null, afterDay = -1;
+  sheets.forEach(function (s) {
+    const d = tabDay_(s.getName());
+    if (d === null) return;
+    if (d < t.d && d > tplDay) { tpl = s; tplDay = d; }
+    if (d < t.d && d > afterDay) { after = s; afterDay = d; }
+  });
+  if (!tpl) sheets.forEach(function (s) { const d = tabDay_(s.getName()); if (d !== null && (tpl === null || d > tplDay)) { tpl = s; tplDay = d; } });
+  if (!tpl) tpl = sheets[sheets.length - 1];
+  const copy = tpl.copyTo(ss);
+  let name = renameDay_(tpl.getName(), t);
+  if (ss.getSheetByName(name)) name = String(t.d);
+  copy.setName(name);
+  ss.setActiveSheet(copy);
+  ss.moveActiveSheet(after ? after.getIndex() + 1 : 1);
+  clearData_(copy);
+  updateDateCells_(copy, t);
+  return copy;
+}
+
+// Swap the date inside a name for today's date, keeping the same style.
+function renameDate_(name, t) {
+  const Y = String(t.y), M = String(t.m), D = String(t.d);
+  // keep a leading zero only if the old date had one ("03" -> "04", but "28" -> "1")
+  const pad = function (v, len, orig) { return (orig !== undefined ? /^0\d/.test(orig) : len >= 2) ? ('0' + v).slice(-2) : String(v); };
+  let m = name.match(/(\d{4})([-\/._ ])(\d{1,2})\2(\d{1,2})/);
+  if (m) return name.replace(m[0], Y + m[2] + pad(M, m[3].length, m[3]) + m[2] + pad(D, m[4].length, m[4]));
+  m = name.match(/(\d{1,2})([-\/._ ])(\d{1,2})\2(\d{2,4})/);
+  if (m) return name.replace(m[0], pad(M, m[1].length, m[1]) + m[2] + pad(D, m[3].length, m[3]) + m[2] + (m[4].length === 2 ? Y.slice(2) : Y));
+  m = name.match(/\b(\d{2})(\d{2})(\d{2}|\d{4})\b/);
+  if (m) return name.replace(m[0], ('0' + M).slice(-2) + ('0' + D).slice(-2) + (m[3].length === 2 ? Y.slice(2) : Y));
+  m = name.match(new RegExp('\\b(' + MONTHS_.map(function (x) { return x.slice(0, 3); }).join('|') + ')[a-z]*\\.?\\s+\\d{1,2}(st|nd|rd|th)?(,?\\s+\\d{4})?', 'i'));
+  if (m) {
+    const word = m[0].split(/\s/)[0].replace(/\./, '');
+    let mon = MONTHS_[t.m - 1];
+    if (word.length <= 3) mon = mon.slice(0, 3);
+    if (word === word.toUpperCase()) mon = mon.toUpperCase();
+    else if (/^[A-Z]/.test(word)) mon = mon.charAt(0).toUpperCase() + mon.slice(1);
+    return name.replace(m[0], mon + ' ' + D + (m[3] ? ', ' + Y : ''));
+  }
+  return name + ' ' + M + '-' + D + '-' + Y;
+}
+
+function clearData_(sheet) {
+  const hr = headerRow_(sheet), last = sheet.getLastRow(), cols = Math.max(1, sheet.getLastColumn());
+  if (last <= hr) return;
+  const rng = sheet.getRange(hr + 1, 1, last - hr, cols);
+  const formulas = rng.getFormulasR1C1();
+  rng.clearContent();
+  // keep formulas in the first data row so new rows still calculate
+  const first = formulas[0];
+  first.forEach(function (f, c) { if (f) sheet.getRange(hr + 1, c + 1).setFormulaR1C1(f); });
+}
+
+/* ---------------- read a document and work out its layout ---------------- */
+
+// The column-name row: the fullest row near the top (so a date line or a legend above it is skipped).
+function headerRow_(sheet) {
+  const n = Math.min(30, Math.max(1, sheet.getLastRow()));
+  const vals = sheet.getRange(1, 1, n, Math.max(1, sheet.getLastColumn())).getDisplayValues();
+  let best = 1, most = 0;
+  for (let i = 0; i < vals.length; i++) {
+    const c = vals[i].filter(function (v) { return String(v).trim() !== ''; }).length;
+    if (c > most) { most = c; best = i + 1; }
+  }
+  return best;
+}
+
+// After copying a day, put the new date into any date shown above the column names (like "DATE: 11/2/2026").
+function updateDateCells_(sheet, t) {
+  const hr = headerRow_(sheet);
+  if (hr <= 1) return;
+  const w = Math.max(1, sheet.getLastColumn());
+  const rng = sheet.getRange(1, 1, hr - 1, w);
+  const vals = rng.getValues(), disp = rng.getDisplayValues();
+  for (let r = 0; r < vals.length; r++) for (let c = 0; c < w; c++) {
+    const v = vals[r][c];
+    if (v instanceof Date) { sheet.getRange(r + 1, c + 1).setValue(new Date(t.y, t.m - 1, t.d)); continue; }
+    const text = String(disp[r][c] || '');
+    if (/\d{1,4}[-\/.]\d{1,2}[-\/.]\d{2,4}/.test(text) || new RegExp(MON_RX_ + '[a-z]*\\.?\\s+\\d{1,2}', 'i').test(text)) {
+      const next = renameDate_(text, t);
+      if (next !== text && next.indexOf(text) !== 0) sheet.getRange(r + 1, c + 1).setValue(next);
+    }
+  }
+}
+
+function readDoc_(id, sheetName, t) {
+  if (!id) throw new Error('No document chosen.');
+  checkInFolder_(id);
+  const ss = SpreadsheetApp.openById(id);
+  const sheet = (sheetName && ss.getSheetByName(sheetName)) || ss.getSheets()[0];
+  const tz = ss.getSpreadsheetTimeZone();
+  const hr = headerRow_(sheet);
+  const width = Math.max(1, sheet.getLastColumn());
+  const last = sheet.getLastRow();
+  const headers = sheet.getRange(hr, 1, 1, width).getDisplayValues()[0];
+  const n = Math.max(0, last - hr);
+  const vals = n ? sheet.getRange(hr + 1, 1, n, width).getValues() : [];
+  const disp = n ? sheet.getRange(hr + 1, 1, n, width).getDisplayValues() : [];
+  const forms = n ? sheet.getRange(hr + 1, 1, n, width).getFormulas() : [];
+  let valid = null;
+  try { valid = sheet.getRange(hr + 1, 1, 1, width).getDataValidations()[0]; } catch (e) {}
+
+  const columns = headers.map(function (h, c) {
+    let filled = 0, dates = 0, nums = 0, bools = 0, withFormula = 0; const seen = {};
+    for (let r = 0; r < vals.length; r++) {
+      if (forms[r][c]) withFormula++;
+      const v = vals[r][c]; if (v === '' || v === null) continue;
+      filled++;
+      if (v instanceof Date) dates++; else if (typeof v === 'number') nums++; else if (typeof v === 'boolean') bools++;
+      const k = disp[r][c]; seen[k] = (seen[k] || 0) + 1;
+    }
+    const col = { name: String(h).trim() || ('Column ' + (c + 1)), type: 'text' };
+    if (filled && dates / filled >= 0.6) col.type = 'date';
+    else if (filled && nums / filled >= 0.8) col.type = 'number';
+    else if (filled && bools / filled >= 0.8) col.type = 'bool';
+    if (!filled && /date|day/i.test(col.name)) col.type = 'date';
+    if (col.type === 'date' && /date|day/i.test(col.name)) col.today = true;
+    if (vals.length && withFormula / vals.length >= 0.5) col.formula = true;
+    // dropdown from the sheet's own data validation
+    const dv = valid && valid[c];
+    if (dv) {
+      const kind = dv.getCriteriaType(), args = dv.getCriteriaValues();
+      if (kind === SpreadsheetApp.DataValidationCriteria.VALUE_IN_LIST) { col.choices = args[0].map(String); col.strict = !dv.getAllowInvalid(); }
+      else if (kind === SpreadsheetApp.DataValidationCriteria.VALUE_IN_RANGE) {
+        try { col.choices = args[0].getDisplayValues().map(function (r) { return r[0]; }).filter(String); col.strict = !dv.getAllowInvalid(); } catch (e) {}
+      } else if (kind === SpreadsheetApp.DataValidationCriteria.CHECKBOX) col.type = 'bool';
+    }
+    // otherwise suggest values that repeat (like a status or name column)
+    if (!col.choices && col.type === 'text') {
+      const keys = Object.keys(seen);
+      if (keys.length && keys.length <= 15 && filled >= 4 && keys.length <= filled / 2) col.choices = keys.sort();
+    }
+    return col;
+  });
+
+  const rows = [];
+  for (let r = 0; r < vals.length; r++) {
+    if (!vals[r].some(function (v) { return v !== '' && v !== null; })) continue;
+    rows.push({
+      r: hr + 1 + r,
+      v: disp[r],
+      e: vals[r].map(function (v, c) { return editValue_(v, columns[c], tz, disp[r][c]); })
+    });
+  }
+  let legend = [];
+  if (hr > 1) legend = sheet.getRange(1, 1, hr - 1, width).getDisplayValues()
+    .map(function (r) { return r.map(function (v) { return String(v).trim(); }).filter(String); })
+    .filter(function (r) { return r.length; });
+  return {
+    id: id, name: ss.getName(), sheet: sheet.getName(), legend: legend,
+    submitted: JSON.parse(PropertiesService.getScriptProperties().getProperty('sub_' + id + '_' + sheet.getSheetId()) || 'null'),
+    sheets: ss.getSheets().map(function (s) { return s.getName(); }),
+    isToday: matchesDate_(ss.getName(), t) || isTodayTab_(sheet.getName(), ss.getName(), t),
+    headerRow: hr, columns: columns, rows: rows
+  };
+}
+
+function editValue_(v, col, tz, shown) {
+  if (v instanceof Date) return col.type === 'date' ? Utilities.formatDate(v, tz, 'yyyy-MM-dd') : shown;
+  if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE';
+  if (v === null || v === undefined) return '';
+  return String(v);
+}
+
+/* ---------------- write ---------------- */
+
+function toCell_(text, col) {
+  const s = String(text == null ? '' : text).trim();
+  if (s === '') return '';
+  if (col.type === 'date') {
+    const m = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (m) return new Date(+m[1], +m[2] - 1, +m[3]);
+  }
+  if (col.type === 'number') {
+    const n = Number(s.replace(/[$,\s]/g, ''));
+    if (isFinite(n)) return n;
+  }
+  if (col.type === 'bool') return s.toUpperCase() === 'TRUE';
+  return s;
+}
+
+function writeRow_(p, mode, t, me) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const doc = readDoc_(p.id, p.sheet, t);
+    if (me && !isAdm_(me) && !doc.isToday) throw new Error('Only admins can change documents from other days.');
+    const ss = SpreadsheetApp.openById(p.id);
+    const sheet = ss.getSheetByName(doc.sheet);
+    const cols = doc.columns;
+    const values = Array.isArray(p.values) ? p.values : [];
+
+    if (mode === 'add') {
+      const target = Math.max(sheet.getLastRow(), doc.headerRow) + 1;
+      const prev = target - 1;
+      cols.forEach(function (col, c) {
+        if (col.formula) {
+          if (prev > doc.headerRow) sheet.getRange(prev, c + 1).copyTo(sheet.getRange(target, c + 1), SpreadsheetApp.CopyPasteType.PASTE_FORMULA, false);
+          return;
+        }
+        const val = toCell_(values[c], col);
+        if (val !== '') sheet.getRange(target, c + 1).setValue(val);
+      });
+    } else {
+      const row = Number(p.row);
+      if (!(row > doc.headerRow) || row > sheet.getLastRow()) throw new Error('That row no longer exists. Reload and try again.');
+      const now = doc.rows.filter(function (r) { return r.r === row; })[0];
+      if (p.before && (!now || JSON.stringify(now.e) !== JSON.stringify(p.before))) throw new Error('Someone else changed this row. Reload and try again.');
+      if (mode === 'delete') sheet.deleteRow(row);
+      else cols.forEach(function (col, c) {
+        if (col.formula || values[c] === null || values[c] === undefined) return;
+        sheet.getRange(row, c + 1).setValue(toCell_(values[c], col));
+      });
+    }
+    SpreadsheetApp.flush();
+    return readDoc_(p.id, doc.sheet, t);
+  } finally { lock.releaseLock(); }
+}
+
+/* ---------------- users, sign-in and shared settings ---------------- */
+/*
+ * Everything lives in a Google Sheet called "Doc Search Users" in the same
+ * folder, created automatically. Admins can manage users in the app, or type
+ * rows straight into the Users tab:  Username | Password | Role.
+ * A typed password is replaced by a scrambled code the next time anyone signs in.
+ * Role is "admin" or "standard" (blank means standard).
+ */
+const USERS_BOOK_NAME = 'Doc Search Users';
+const SAVED_MARK = '(saved)';
+// Starting admin (only the scrambled password is stored here). Add more admins in the app.
+const FIRST_ADMINS_ = []; // the first admin is made by the app (or the web page) when this server is set up
+const HEAD_ = ['Username', 'Password', 'Role', 'Salt (leave alone)', 'Scrambled password (leave alone)', 'Must change password'];
+
+function usersBook_() {
+  const props = PropertiesService.getScriptProperties();
+  let ss = null, id = props.getProperty('USERS_ID');
+  if (id) { try { if (!DriveApp.getFileById(id).isTrashed()) ss = SpreadsheetApp.openById(id); } catch (e) { ss = null; } }
+  if (!ss) { const it = folder_().getFilesByName(USERS_BOOK_NAME); if (it.hasNext()) ss = SpreadsheetApp.openById(it.next().getId()); }
+  if (!ss) {
+    ss = SpreadsheetApp.create(USERS_BOOK_NAME);
+    DriveApp.getFileById(ss.getId()).moveTo(folder_());
+    const u = ss.getSheets()[0];
+    u.setName('Users');
+    u.getRange('A:F').setNumberFormat('@');
+    u.getRange(1, 1, 1, 6).setValues([HEAD_]).setFontWeight('bold');
+    if (FIRST_ADMINS_.length) u.getRange(2, 1, FIRST_ADMINS_.length, 5).setValues(FIRST_ADMINS_.map(function (a) { return [a.u, SAVED_MARK, 'admin', a.salt, a.h]; }));
+    u.setFrozenRows(1);
+    u.getRange('C2:C').setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(['admin', 'level 2', 'standard'], true).setAllowInvalid(true).build());
+    u.setColumnWidths(1, 3, 160); u.setColumnWidths(4, 2, 140);
+    const st = ss.insertSheet('Settings');
+    st.getRange('A:B').setNumberFormat('@');
+    st.getRange(1, 1, 5, 2).setValues([['Setting', 'Value'], ['docs', '[]'], ['days', '0'], ['dateCol', ''], ['columns', '']]);
+    st.getRange(1, 1, 1, 2).setFontWeight('bold'); st.setFrozenRows(1); st.setColumnWidth(2, 500);
+  }
+  props.setProperty('USERS_ID', ss.getId());
+  return ss;
+}
+function usersSheet_() { const b = usersBook_(); return b.getSheetByName('Users') || b.getSheets()[0]; }
+
+function hash_(salt, pw) {
+  const bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, salt + ':' + pw, Utilities.Charset.UTF_8);
+  return bytes.map(function (b) { return ('0' + (b & 0xff).toString(16)).slice(-2); }).join('');
+}
+function newSalt_() { return Utilities.getUuid().replace(/-/g, '').slice(0, 16); }
+// admin = everything; editor ("Level 2") = add to and change today's sheet + time clock; standard ("Level 1") = time clock only
+function normRole_(r) {
+  const v = String(r || '').trim().toLowerCase();
+  if (/^master|^level\s*2\s*admin|^admin\s*2|^admin\s*level\s*2/.test(v)) return 'master';
+  if (/^admin|^level\s*1\s*admin|^level\s*3$|^3$/.test(v)) return 'admin';
+  if (/^edit|^level\s*2$|^2$|^l2$/.test(v)) return 'editor';
+  return 'standard';
+}
+function pub_(u) { return { u: u.u, role: u.role, mustChange: !!u.mustChange }; }
+function roleCell_(role) { return role === 'editor' ? 'level 2' : role === 'master' ? 'master admin' : role; }
+// master = "level 2 admin" (controls what admins see); admin = "level 1 admin"
+function isAdm_(u) { return !!u && (u.role === 'admin' || u.role === 'master'); }
+const SECTIONS_ = ['docs', 'days', 'columns', 'email', 'dayoff', 'users', 'rapid', 'conn'];
+const MASTER_ONLY_ = ['photos', 'senddays']; // no switch: only the master admin
+const HIDDEN_BY_DEFAULT_ = { docs: true };
+function visibility_() {
+  let v = {};
+  try { v = JSON.parse(getSettings_().visibility || '{}') || {}; } catch (e) { v = {}; }
+  const out = {};
+  SECTIONS_.forEach(function (k) { out[k] = v[k] === undefined ? !HIDDEN_BY_DEFAULT_[k] : !!v[k]; });
+  return out;
+}
+// Can this person see/change this Settings section?
+function can_(me, sec) {
+  if (!me) return false;
+  if (me.role === 'master') return true;
+  if (me.role !== 'admin') return false;
+  if (!readUsers_().some(function (x) { return x.role === 'master'; })) return true; // no master admin yet: admins see everything
+  if (MASTER_ONLY_.indexOf(sec) >= 0) return false;
+  return !!visibility_()[sec];
+}
+function perms_(me) { const o = {}; SECTIONS_.concat(MASTER_ONLY_).forEach(function (k) { o[k] = can_(me, k); }); return o; }
+
+// Reads the Users tab, scrambling any password someone typed in by hand.
+function readUsers_() {
+  const sh = usersSheet_();
+  const last = sh.getLastRow();
+  if (last < 2) return [];
+  if (String(sh.getRange(1, 6).getDisplayValues()[0][0]) !== HEAD_[5]) sh.getRange(1, 6).setValue(HEAD_[5]).setFontWeight('bold');
+  const rng = sh.getRange(2, 1, last - 1, 6);
+  const vals = rng.getDisplayValues();
+  const users = []; let changed = false;
+  vals.forEach(function (r, i) {
+    const name = String(r[0]).trim();
+    if (!name) return;
+    let pw = String(r[1]), salt = String(r[3]).trim(), h = String(r[4]).trim();
+    if (pw !== '' && pw !== SAVED_MARK) {
+      salt = newSalt_(); h = hash_(salt, pw);
+      vals[i][1] = SAVED_MARK; vals[i][3] = salt; vals[i][4] = h; vals[i][5] = 'yes'; changed = true;
+    }
+    if (String(r[2]).trim() === '') { vals[i][2] = 'standard'; changed = true; }
+    users.push({ row: i + 2, u: name, role: normRole_(vals[i][2]), salt: salt, h: h, mustChange: /^(yes|y|true|1)$/i.test(String(vals[i][5]).trim()) });
+  });
+  if (changed) { rng.setNumberFormat('@'); rng.setValues(vals); }
+  return users;
+}
+function findUser_(users, name) {
+  const n = String(name || '').trim().toLowerCase();
+  return users.filter(function (x) { return x.u.toLowerCase() === n; })[0] || null;
+}
+
+function login_(p) {
+  const name = String(p.u || '').trim().toLowerCase();
+  const cache = CacheService.getScriptCache(), k = 'fail_' + name;
+  const fails = +(cache.get(k) || 0);
+  if (fails >= 10) throw new Error('Too many wrong tries. Wait 10 minutes, then try again.');
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  let user;
+  try { user = findUser_(readUsers_(), name); } finally { lock.releaseLock(); }
+  if (!user || !user.h || hash_(user.salt, String(p.p || '')) !== user.h) {
+    cache.put(k, String(fails + 1), 600);
+    throw new Error('That username or password is not right.');
+  }
+  cache.remove(k);
+  const props = PropertiesService.getScriptProperties();
+  cleanTokens_(props);
+  const token = Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '');
+  props.setProperty('tok_' + token, JSON.stringify({ u: user.u, h: user.h, exp: Date.now() + 180 * 864e5 }));
+  return { token: token, user: pub_(user), settings: settingsOut_(user), prefs: isAdm_(user) ? getPrefs_(user.u) : null, perms: perms_(user) };
+}
+
+function signedOut_(msg) { const e = new Error(msg); e.code = 'signed_out'; return e; }
+// Checks the phone's sign-in. Users who were deleted, or whose password was changed, are signed out.
+function auth_(p, need) {
+  if (need === true) need = 'admin';
+  const t = String(p.token || '');
+  const raw = t && PropertiesService.getScriptProperties().getProperty('tok_' + t);
+  if (!raw) throw signedOut_('Please sign in again.');
+  const s = JSON.parse(raw);
+  if (s.exp < Date.now()) throw signedOut_('Your sign-in expired. Please sign in again.');
+  const user = findUser_(readUsers_(), s.u);
+  if (!user) throw signedOut_('This user no longer exists. Ask an admin.');
+  if (s.h && user.h !== s.h) throw signedOut_('Your password was changed. Please sign in again.');
+  if (user.mustChange && ['me', 'logout', 'changePassword'].indexOf(String(p.action || '')) < 0) {
+    const e = new Error('Please choose your own password first.'); e.code = 'must_change'; throw e;
+  }
+  if (need === 'admin' && !isAdm_(user)) throw new Error('Only admins can do that.');
+  if (need === 'master' && user.role !== 'master') throw new Error('Only the master admin can do that.');
+  if (need === 'editor' && user.role === 'standard') throw new Error('Your account is for the time clock. Ask an admin for Level 2 to add to today’s sheet.');
+  return user;
+}
+function cleanTokens_(props) {
+  const all = props.getProperties(), now = Date.now();
+  Object.keys(all).forEach(function (k) {
+    if (k.indexOf('tok_') !== 0) return;
+    try { if (JSON.parse(all[k]).exp < now) props.deleteProperty(k); } catch (e) { props.deleteProperty(k); }
+  });
+}
+
+function saveUser_(p, me) {
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    const name = String(p.u || '').trim(), pw = String(p.p || ''), role = normRole_(p.role);
+    if (!/^[\w.@-]{2,40}$/.test(name)) throw new Error('Use 2 to 40 letters, numbers, dots, dashes or underscores, with no spaces.');
+    const users = readUsers_(), sh = usersSheet_(), found = findUser_(users, name);
+    const anyMaster = users.some(function (x) { return x.role === 'master'; });
+    if (role === 'master' && me.role !== 'master' && anyMaster) throw new Error('Only a master admin can make someone a master admin.');
+    if (p.isNew && found) throw new Error('That username is already taken.');
+    if (!found) {
+      if (pw.length < 4) throw new Error('The password needs at least 4 characters.');
+      const salt = newSalt_();
+      const row = sh.getLastRow() + 1;
+      sh.getRange(row, 1, 1, 6).setNumberFormat('@').setValues([[name, SAVED_MARK, roleCell_(role), salt, hash_(salt, pw), 'yes']]);
+    } else {
+      const admins = users.filter(isAdm_).length;
+      if (isAdm_(found) && !isAdm_({ role: role }) && admins <= 1) throw new Error('There must always be at least one admin.');
+      if (found.role === 'master' && me.role !== 'master') throw new Error('Only a master admin can change a master admin.');
+      if (pw && pw.length < 4) throw new Error('The password needs at least 4 characters.');
+      sh.getRange(found.row, 3).setValue(roleCell_(role));
+      if (pw) { const salt = newSalt_(); sh.getRange(found.row, 2, 1, 5).setValues([[SAVED_MARK, roleCell_(role), salt, hash_(salt, pw), 'yes']]); }
+    }
+    return readUsers_().map(pub_);
+  } finally { lock.releaseLock(); }
+}
+
+function deleteUser_(p, me) {
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    const users = readUsers_(), found = findUser_(users, p.u);
+    if (!found) throw new Error('That user no longer exists.');
+    if (found.u.toLowerCase() === me.u.toLowerCase()) throw new Error('You can’t delete yourself while signed in.');
+    if (isAdm_(found) && users.filter(isAdm_).length <= 1) throw new Error('There must always be at least one admin.');
+    if (found.role === 'master' && me.role !== 'master') throw new Error('Only a master admin can delete a master admin.');
+    usersSheet_().deleteRow(found.row);
+    try { const pr = prefsSheet_(), r = prefsRow_(pr, found.u); if (r) pr.deleteRow(r); } catch (e) {}
+    return readUsers_().map(pub_);
+  } finally { lock.releaseLock(); }
+}
+
+function changePassword_(p, me) {
+  if (hash_(me.salt, String(p.old || '')) !== me.h) throw new Error('The current password is not right.');
+  const pw = String(p.p || '');
+  if (pw.length < 4) throw new Error('The new password needs at least 4 characters.');
+  if (pw === String(p.old || '')) throw new Error('Choose a password different from the current one.');
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    const salt = newSalt_(), h = hash_(salt, pw);
+    usersSheet_().getRange(me.row, 4, 1, 3).setValues([[salt, h, '']]);
+    // keep this phone signed in
+    const props = PropertiesService.getScriptProperties(), raw = props.getProperty('tok_' + p.token);
+    if (raw) { const s = JSON.parse(raw); s.h = h; props.setProperty('tok_' + p.token, JSON.stringify(s)); }
+  } finally { lock.releaseLock(); }
+}
+
+function settingsSheet_() {
+  const b = usersBook_();
+  let st = b.getSheetByName('Settings');
+  if (!st) { st = b.insertSheet('Settings'); st.getRange(1, 1, 1, 2).setValues([['Setting', 'Value']]); }
+  return st;
+}
+function getSettings_() {
+  const st = settingsSheet_(), last = st.getLastRow(), map = {};
+  if (last >= 2) st.getRange(2, 1, last - 1, 2).getDisplayValues().forEach(function (r) { map[String(r[0]).trim()] = r[1]; });
+  let docs = [];
+  try { docs = JSON.parse(map.docs || '[]'); } catch (e) { docs = String(map.docs || '').split(/\s+/).filter(String); }
+  return { docs: Array.isArray(docs) ? docs : [], days: +map.days || 0, dateCol: map.dateCol || '', columns: map.columns || '', emails: map.emails || '', sender: map.sender || '', senderName: map.senderName || '', advUrl: map.advUrl || '', advName: map.advName || '', advTags: map.advTags || '', advNotes: notesList_(map.advNotes), visibility: map.visibility || '{}', photoEmail: map.photoEmail || '', photoPhone: map.photoPhone || '', photoWhen: map.photoWhen === 'now' ? 'now' : 'submit', sendDays: cleanDays_(map.sendDays === undefined || map.sendDays === '' ? '0123456' : map.sendDays), sendHour: /^\d{1,2}$/.test(String(map.sendHour || '')) && +map.sendHour < 24 ? String(+map.sendHour) : '' };
+}
+function saveSettings_(p, me) {
+  p = Object.assign({}, p);
+  if (me) { // only the sections this person may change
+    if (!can_(me, 'docs')) delete p.docs;
+    if (!can_(me, 'days')) { delete p.days; delete p.dateCol; }
+    if (!can_(me, 'columns')) delete p.columns;
+    if (!can_(me, 'email')) { delete p.emails; delete p.sender; delete p.senderName; }
+    if (!can_(me, 'photos')) { delete p.photoEmail; delete p.photoPhone; delete p.photoWhen; }
+    if (!can_(me, 'senddays')) { delete p.sendDays; delete p.sendHour; }
+  }
+  const st = settingsSheet_();
+  st.getRange('A:B').setNumberFormat('@');
+  const cur = getSettings_();
+  const docs = p.docs === undefined ? cur.docs : (Array.isArray(p.docs) ? p.docs : []).map(String).filter(String).slice(0, 50);
+  const days = p.days === undefined ? cur.days : Math.max(0, Math.floor(+p.days || 0));
+  if (p.dateCol === undefined) p.dateCol = cur.dateCol;
+  const columns = p.columns === undefined ? cur.columns : String(p.columns || '').split(/\s*[,\n]\s*/).map(function (x) { return x.trim(); }).filter(String).join(', ');
+  const emails = p.emails === undefined ? cur.emails : cleanEmails_(p.emails);
+  const sender = p.sender === undefined ? cur.sender : cleanEmails_(p.sender).split(', ')[0];
+  const photoEmail = p.photoEmail === undefined ? cur.photoEmail : cleanEmails_(p.photoEmail);
+  const photoPhone = p.photoPhone === undefined ? cur.photoPhone : String(p.photoPhone || '').replace(/[^\d+]/g, '').slice(0, 16);
+  const photoWhen = p.photoWhen === undefined ? cur.photoWhen : (p.photoWhen === 'now' ? 'now' : 'submit');
+  const sendDays = p.sendDays === undefined ? cur.sendDays : cleanDays_(p.sendDays);
+  if (!sendDays) throw new Error('Pick at least one day to email submitted sheets.');
+  const sendHour = p.sendHour === undefined ? cur.sendHour : (/^\d{1,2}$/.test(String(p.sendHour)) && +p.sendHour < 24 ? String(+p.sendHour) : '');
+  const senderName = p.senderName === undefined ? cur.senderName : String(p.senderName || '').replace(/[<>"]/g, '').trim().slice(0, 60);
+  let advUrl = cur.advUrl, advName = cur.advName;
+  if (p.advUrl !== undefined) {
+    advUrl = String(p.advUrl || '').trim();
+    if (advUrl && !/^https:\/\/[^\s]+$/i.test(advUrl)) throw new Error('The Advanced search link must start with https://');
+  }
+  if (p.advName !== undefined) advName = String(p.advName || '').replace(/[<>"]/g, '').trim().slice(0, 40);
+  const list = function (v) { return String(v || '').split(/\s*[,\n]\s*/).map(function (x) { return x.replace(/[<>"]/g, '').trim(); }).filter(String).slice(0, 40).join(', '); };
+  const advTags = p.advTags === undefined ? cur.advTags : list(p.advTags);
+  const advNotes = JSON.stringify(p.advNotes === undefined ? cur.advNotes : notesList_(p.advNotes));
+  st.getRange(2, 1, 17, 2).setValues([['visibility', cur.visibility || '{}'], ['sendDays', sendDays], ['sendHour', sendHour], ['photoEmail', photoEmail], ['photoPhone', photoPhone], ['photoWhen', photoWhen], ['advTags', advTags], ['advNotes', advNotes], ['docs', JSON.stringify(docs)], ['days', String(days)], ['dateCol', String(p.dateCol || '').trim()], ['columns', columns], ['emails', emails], ['sender', sender], ['senderName', senderName], ['advUrl', advUrl], ['advName', advName]].sort(function (a, b) { return a[0] === 'docs' ? -1 : b[0] === 'docs' ? 1 : 0; }));
+  return getSettings_();
+}
+
+function addSearchDoc_(id) {
+  const url = 'https://docs.google.com/spreadsheets/d/' + id + '/edit';
+  const cur = getSettings_();
+  if (cur.docs.some(function (d) { return d.indexOf(id) >= 0; })) return;
+  saveSettings_({ docs: cur.docs.concat([url]), days: cur.days, dateCol: cur.dateCol });
+}
+
+/* ---------------- runs by itself every night ---------------- */
+// Makes sure today's tab (or this month's document) exists shortly after midnight.
+function dailyJob() {
+  try { findToday_(todayParts_(), true, true); } catch (e) { console.log('Daily job: ' + e.message); }
+}
+function ensureDailyTrigger_() {
+  const props = PropertiesService.getScriptProperties();
+  if (props.getProperty('DAILY_TRIGGER') === '4') return;
+  try {
+    ScriptApp.getProjectTriggers().forEach(function (tr) { if (tr.getHandlerFunction() === 'dailyJob' || tr.getHandlerFunction() === 'sendQueuedJob') ScriptApp.deleteTrigger(tr); });
+    ScriptApp.newTrigger('dailyJob').timeBased().everyDays(1).atHour(0).nearMinute(15).create();
+    ScriptApp.newTrigger('sendQueuedJob').timeBased().everyHours(1).create();
+    props.setProperty('DAILY_TRIGGER', '4');
+  } catch (e) { console.log('Could not set the nightly job: ' + e.message); }
+}
+
+/* ---------------- admins change the columns of a day's sheet ---------------- */
+// op: add (name, at) | rename (index, name) | delete (index) | move (index, dir -1/+1)
+function editColumns_(p, t) {
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    const doc = readDoc_(p.id, p.sheet, t);
+    const sheet = SpreadsheetApp.openById(p.id).getSheetByName(doc.sheet);
+    const hr = doc.headerRow, n = doc.columns.length, i = Math.floor(+p.index);
+    const name = String(p.name || '').trim();
+    if (p.op === 'add') {
+      if (!name) throw new Error('Type a name for the new column.');
+      const last = Math.max(sheet.getLastColumn(), 0);
+      let lastUsed = 0;
+      if (last) sheet.getRange(hr, 1, 1, last).getDisplayValues()[0].forEach(function (v, c) { if (String(v).trim()) lastUsed = c + 1; });
+      const col = lastUsed + 1;
+      if (col > sheet.getMaxColumns()) sheet.insertColumnAfter(sheet.getMaxColumns());
+      const h = sheet.getRange(hr, col);
+      h.setValue(name);
+      if (lastUsed) sheet.getRange(hr, lastUsed).copyTo(h, SpreadsheetApp.CopyPasteType.PASTE_FORMAT, false);
+    } else {
+      if (!(i >= 0 && i < n)) throw new Error('That column no longer exists. Reload and try again.');
+      if (p.op === 'rename') { if (!name) throw new Error('Type the new name.'); sheet.getRange(hr, i + 1).setValue(name); }
+      else if (p.op === 'delete') { if (n <= 1) throw new Error('A sheet needs at least one column.'); sheet.deleteColumn(i + 1); }
+      else if (p.op === 'move') {
+        const to = i + (+p.dir < 0 ? -1 : 1);
+        if (to < 0 || to >= n) return readDoc_(p.id, doc.sheet, t);
+        sheet.moveColumns(sheet.getRange(1, i + 1, 1, 1), (+p.dir < 0 ? to : to + 1) + 1);
+      } else throw new Error('Unknown change.');
+    }
+    SpreadsheetApp.flush();
+    refreshTemplate_(sheet);
+    const out = readDoc_(p.id, doc.sheet, t);
+    // keep the fallback layout in Settings up to date
+    try { const cur = getSettings_(); saveSettings_({ docs: cur.docs, days: cur.days, dateCol: cur.dateCol, columns: out.columns.map(function (c) { return c.name; }).join(', ') }); } catch (e) {}
+    return out;
+  } finally { lock.releaseLock(); }
+}
+
+/* ---------------- admins email a day's sheet ---------------- */
+function cleanEmails_(v) { return String(v || '').split(/[\s,;]+/).filter(function (x) { return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x); }).join(', '); }
+const DAY_NAMES_ = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+function cleanDays_(v) { const o = {}; String(v || '').replace(/[^0-6]/g, '').split('').forEach(function (d) { o[d] = 1; }); return Object.keys(o).sort().join(''); }
+function weekdayNow_() { const t = todayParts_(); return new Date(t.y, t.m - 1, t.d).getDay(); }
+function hourNow_() { return +Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'H'); }
+function hourLabel_(h) { return (h % 12 || 12) + (h < 12 ? ' AM' : ' PM'); }
+// Can a submitted sheet go out right now? (an email day, and past the send time if one is set)
+function sendNowOk_(s) { return s.sendDays.indexOf(String(weekdayNow_())) >= 0 && (s.sendHour === '' || hourNow_() >= +s.sendHour); }
+// "Friday at 4 PM", "today at 4 PM", or just "Friday"
+function nextSendText_(s) {
+  const at = s.sendHour === '' ? '' : ' at ' + hourLabel_(+s.sendHour);
+  if (s.sendHour !== '' && s.sendDays.indexOf(String(weekdayNow_())) >= 0 && hourNow_() < +s.sendHour) return 'today' + at;
+  return nextSendDay_(s.sendDays) + at;
+}
+function nextSendDay_(days) { const w = weekdayNow_(); for (let i = 1; i <= 7; i++) { const d = (w + i) % 7; if (days.indexOf(String(d)) >= 0) return DAY_NAMES_[d]; } return ''; }
+// Submitted sheets waiting for the next email day (kept as a list in the script's own storage).
+function submitQueue_() { try { return JSON.parse(PropertiesService.getScriptProperties().getProperty('SUBMIT_QUEUE') || '[]'); } catch (e) { return []; } }
+function setSubmitQueue_(q) { PropertiesService.getScriptProperties().setProperty('SUBMIT_QUEUE', JSON.stringify(q)); }
+function sheetPdf_(id, sheetName) {
+  const doc = readDoc_(id, sheetName, todayParts_());
+  const sheet = SpreadsheetApp.openById(id).getSheetByName(doc.sheet);
+  const url = 'https://docs.google.com/spreadsheets/d/' + id + '/export?format=pdf&gid=' + sheet.getSheetId() +
+    '&size=letter&portrait=true&fitw=true&gridlines=true&printtitle=false&sheetnames=false&pagenum=UNDEFINED&fzr=false';
+  const pdf = UrlFetchApp.fetch(url, { headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, muteHttpExceptions: true });
+  if (pdf.getResponseCode() >= 400) throw new Error('Could not make the PDF (error ' + pdf.getResponseCode() + '). Try again in a minute.');
+  const title = doc.name + ' – ' + doc.sheet;
+  return { title: title, rows: doc.rows.length, gid: sheet.getSheetId(), link: 'https://docs.google.com/spreadsheets/d/' + id + '/edit#gid=' + sheet.getSheetId(), blob: pdf.getBlob().setName(title.replace(/[\\/:*?"<>|]/g, '-') + '.pdf') };
+}
+function logSubmission_(name, day, rows, to, sender, by, status) {
+  try {
+    const book = usersBook_();
+    let log = book.getSheetByName('Submissions');
+    if (!log) { log = book.insertSheet('Submissions'); log.getRange(1, 1, 1, 8).setValues([['Sent', 'Document', 'Day', 'Rows', 'Sent to', 'Sender', 'Submitted by', 'Status']]).setFontWeight('bold'); log.setFrozenRows(1); }
+    log.appendRow([new Date(), name, day, rows, to, sender, by, status || 'Emailed']);
+  } catch (e) {}
+}
+// Emails every waiting sheet (plus any extra items) in one email.
+function sendSheets_(items, to, sender, senderName, byUser) {
+  const parts = items.map(function (it) { const pdf = sheetPdf_(it.id, it.sheet); pdf.note = it.note; pdf.by = it.by; pdf.id = it.id; pdf.sheet = it.sheet; return pdf; });
+  const subject = parts.length === 1 ? parts[0].title : 'Daily sheets – ' + parts.map(function (x) { return x.title.split(' – ').pop(); }).join(', ') + ' (' + parts.length + ' days)';
+  const from = sender || byUser;
+  const body = parts.map(function (x) { return (x.note ? x.note + '\n' : '') + x.title + ' – ' + x.rows + ' rows. ' + x.link + ' (submitted by ' + x.by + ')'; }).join('\n\n') + '\n\nSent by ' + from + '.';
+  const html = parts.map(function (x) { return (x.note ? '<p>' + esc_(x.note).replace(/\n/g, '<br>') + '</p>' : '') + '<p><b>' + esc_(x.title) + '</b><br>' + x.rows + ' rows · <a href="' + x.link + '">Open the sheet</a> · submitted by ' + esc_(x.by) + '</p>'; }).join('') + '<p style="color:#777">Sent by ' + esc_(from) + '.</p>';
+  const mail = { to: to, subject: subject, body: body, htmlBody: html, name: senderName || (sender ? sender + ' via Too Clean Dealership Detail' : 'Too Clean Dealership Detail'), attachments: parts.map(function (x) { return x.blob; }) };
+  if (sender) mail.replyTo = sender;
+  MailApp.sendEmail(mail);
+  const props = PropertiesService.getScriptProperties();
+  parts.forEach(function (x) {
+    props.setProperty('sub_' + x.id + '_' + x.gid, JSON.stringify({ at: Date.now(), to: to, by: x.by, sender: sender }));
+    logSubmission_(x.title.split(' – ')[0], x.sheet, x.rows, to, sender, x.by, parts.length > 1 ? 'Emailed together (' + parts.length + ' days)' : 'Emailed');
+  });
+  return parts.length;
+}
+function submitDay_(p, t, me) {
+  // The day's sheet is no longer emailed. "Done" just marks the day finished and sends any waiting pictures (as set in Settings → Pictures).
+  const doc = readDoc_(p.id, p.sheet, t);
+  const gid = SpreadsheetApp.openById(p.id).getSheetByName(doc.sheet).getSheetId();
+  const rec = { at: Date.now(), by: me.u, done: true };
+  PropertiesService.getScriptProperties().setProperty('sub_' + p.id + '_' + gid, JSON.stringify(rec));
+  let photos = null;
+  try { photos = flushPhotos_(p.id, doc.sheet, me); } catch (e) { photos = { error: 'The pictures weren’t sent: ' + e.message }; }
+  return { submitted: rec, photos: photos };
+}
+// Runs every evening: on an email day, sends anything still waiting (in case nobody pressed Submit that day).
+function sendQueuedJob() {
+  try { tcPaySumJob_(); } catch (e) { console.log('Pay summary: ' + e.message); }
+  // Daily sheets are no longer emailed.
+}
+/* ---------------- pictures (or "item missing") go to the master admin ---------------- */
+function photoTo_() {
+  const cur = getSettings_();
+  if (cur.photoEmail) return cur.photoEmail;
+  if (cur.emails) return cur.emails;
+  try { return Session.getEffectiveUser().getEmail(); } catch (e) { return ''; }
+}
+function photoLog_() {
+  const book = usersBook_();
+  let log = book.getSheetByName('Pictures');
+  if (!log) { log = book.insertSheet('Pictures'); log.getRange(1, 1, 1, 9).setValues([['Time', 'Day', 'Stock', 'Picture', 'Note', 'Sent by', 'Sent to', 'Status', 'Waiting key']]).setFontWeight('bold'); log.setFrozenRows(1); log.hideColumns(9); }
+  return log;
+}
+// Pictures waiting for the day's Submit sit here and are deleted as soon as they're sent.
+function holdFolder_() {
+  const parent = folder_(), name = 'Pictures waiting (deleted after sending)';
+  const it = parent.getFoldersByName(name); return it.hasNext() ? it.next() : parent.createFolder(name);
+}
+function photoKey_(id, sheet) { return String(id || '') + '|' + String(sheet || ''); }
+function sendPhoto_(p, t, me) {
+  const set = getSettings_();
+  const stock = String(p.stock || '').replace(/[<>"]/g, '').trim().slice(0, 40);
+  if (!stock) throw new Error('Type the stock # first.');
+  const note = String(p.note || '').replace(/[<>]/g, '').trim().slice(0, 300);
+  const day = String(p.day || '').replace(/[<>"]/g, '').trim().slice(0, 40) || (t.m + '/' + t.d);
+  const missing = p.missing === true || p.missing === '1' || p.missing === 'true';
+  const tz = Session.getScriptTimeZone(), now = new Date(), when = Utilities.formatDate(now, tz, 'h:mm a');
+  let blob = null;
+  if (!missing) {
+    const m = String(p.image || '').match(/^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+\/=]+)$/);
+    if (!m) throw new Error('The picture didn’t come through. Try again.');
+    const bytes = Utilities.base64Decode(m[2]);
+    if (bytes.length > 8 * 1024 * 1024) throw new Error('That picture is too big. Try again.');
+    blob = Utilities.newBlob(bytes, 'image/' + m[1], stock + ' ' + Utilities.formatDate(now, tz, 'h.mm.ss a') + '.' + (m[1] === 'jpeg' ? 'jpg' : m[1]));
+  }
+  const log = photoLog_();
+  if (set.photoWhen === 'submit') { // hold until the day is submitted
+    let fileId = '';
+    if (blob) fileId = holdFolder_().createFile(blob).getId();
+    log.appendRow([now, day, stock, missing ? 'Item missing' : fileId, note, me.u, '', 'Waiting for Submit', photoKey_(p.id, p.sheet || day)]);
+    return { held: true };
+  }
+  if (p.texted && !set.photoEmail) { // texted from the phone, nothing to email
+    log.appendRow([now, day, stock, missing ? 'Item missing' : 'Texted', note, me.u, set.photoPhone, 'Sent', '']);
+    return { sent: { texted: true } };
+  }
+  const to = photoTo_();
+  if (!to) throw new Error('No email is set for pictures. Ask the master admin to fill in Settings → Pictures.');
+  const what = 'Stock ' + stock;
+  const subject = missing ? what + ': picture couldn’t be taken (item missing)' : what + ': picture';
+  const line = missing ? what + ': the picture couldn’t be taken because the item is missing.' : 'Picture for ' + what + '.';
+  const by = 'Sent by ' + me.u + ' at ' + when + ' (' + day + ').';
+  const html = '<p><b>' + esc_(line) + '</b></p>' + (note ? '<p>Note: ' + esc_(note) + '</p>' : '') + (blob ? '<p><img src="cid:pic" style="max-width:100%"></p>' : '') + '<p style="color:#777">' + esc_(by) + '</p>';
+  const mail = { to: to, subject: subject, body: line + (note ? '\nNote: ' + note : '') + '\n' + by, htmlBody: html, name: 'Too Clean Dealership Detail pictures' };
+  if (blob) { mail.inlineImages = { pic: blob }; mail.attachments = [blob]; }
+  MailApp.sendEmail(mail);
+  log.appendRow([now, day, stock, missing ? 'Item missing' : (p.texted ? 'Texted + emailed' : 'Emailed'), note, me.u, to, 'Sent', '']);
+  return { sent: { missing: missing, to: to, at: Date.now() } };
+}
+// Called by Submit: sends every waiting picture for that day, then deletes them.
+// Email goes out here; for texting, the pictures are handed back to the admin's phone.
+function flushPhotos_(id, sheet, me) {
+  const set = getSettings_(), log = photoLog_(), last = log.getLastRow();
+  if (last < 2) return null;
+  const key = photoKey_(id, sheet), vals = log.getRange(2, 1, last - 1, 9).getValues();
+  const items = [];
+  vals.forEach(function (r, i) { if (r[7] === 'Waiting for Submit' && (r[8] === key || r[8] === photoKey_(id, r[1]))) items.push({ row: i + 2, stock: String(r[2]), file: String(r[3]), note: String(r[4]), by: String(r[5]), time: r[0] }); });
+  if (!items.length) return null;
+  const tz = Session.getScriptTimeZone();
+  items.forEach(function (it) {
+    it.missing = it.file === 'Item missing';
+    if (!it.missing) { try { it.blob = DriveApp.getFileById(it.file).getBlob(); } catch (e) { it.lost = true; } }
+    it.line = 'Stock ' + it.stock + (it.missing ? ': item missing, no picture' : it.lost ? ': picture was lost' : '') + (it.note ? ' (' + it.note + ')' : '') + ' – ' + it.by + ', ' + Utilities.formatDate(new Date(it.time), tz, 'h:mm a');
+  });
+  const out = { count: items.length, phone: set.photoPhone || '', text: 'Pictures for ' + sheet + ':\n' + items.map(function (it) { return it.line; }).join('\n'), photos: [] };
+  const to = set.photoEmail || (!set.photoPhone ? photoTo_() : '');
+  if (to) {
+    const pics = items.filter(function (it) { return it.blob; });
+    for (let k = 0; k < Math.max(1, Math.ceil(pics.length / 15)); k++) {
+      const part = pics.slice(k * 15, k * 15 + 15), extra = pics.length > 15 ? ' (part ' + (k + 1) + ')' : '';
+      const html = '<p><b>Pictures for ' + esc_(sheet) + extra + '</b></p><ul>' + items.map(function (it) { return '<li>' + esc_(it.line) + '</li>'; }).join('') + '</ul><p style="color:#777">Submitted by ' + esc_(me.u) + '.</p>';
+      MailApp.sendEmail({ to: to, subject: 'Pictures for ' + sheet + extra + ' – ' + items.length + ' item' + (items.length === 1 ? '' : 's'), body: out.text, htmlBody: html, name: 'Too Clean Dealership Detail pictures', attachments: part.map(function (it, j) { return it.blob.setName((j + 1 + k * 15) + ' stock ' + it.stock.replace(/[\\/:*?"<>|]/g, '-') + '.jpg'); }) });
+    }
+    out.emailed = to;
+  }
+  if (set.photoPhone) out.photos = items.filter(function (it) { return it.blob; }).map(function (it) { return { stock: it.stock, data: 'data:image/jpeg;base64,' + Utilities.base64Encode(it.blob.getBytes()) }; });
+  items.forEach(function (it) {
+    if (!it.missing && !it.lost) { try { DriveApp.getFileById(it.file).setTrashed(true); } catch (e) {} }
+    log.getRange(it.row, 4, 1, 6).setValues([[it.missing ? 'Item missing' : 'Sent with Submit', it.note, it.by, [to, set.photoPhone].filter(String).join(', '), 'Sent', '']]);
+  });
+  return out;
+}
+function esc_(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+
+// Preset notes: up to 7, each kept exactly as typed (commas allowed).
+function notesList_(v) {
+  let a = v;
+  if (typeof a === 'string') { try { a = JSON.parse(a); } catch (e) { a = a.split(/\s*\n\s*/); } }
+  if (!Array.isArray(a)) a = [];
+  return a.map(function (x) { return String(x || '').replace(/[<>"]/g, '').trim().slice(0, 120); }).filter(String).slice(0, 7);
+}
+
+/* ---------------- each admin's own Rapid Recon settings ---------------- */
+// Saved per Doc Search username in the "Rapid Recon" tab of the Doc Search Users sheet. No passwords.
+function prefsSheet_() {
+  const b = usersBook_();
+  let sh = b.getSheetByName('Rapid Recon');
+  if (!sh) {
+    sh = b.insertSheet('Rapid Recon');
+    sh.getRange('A:E').setNumberFormat('@');
+    sh.getRange(1, 1, 1, 5).setValues([['Username', 'Search link', 'Button name', 'People to tag', 'Preset notes']]).setFontWeight('bold');
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+function prefsRow_(sh, u) {
+  const last = sh.getLastRow();
+  if (last < 2) return 0;
+  const names = sh.getRange(2, 1, last - 1, 1).getDisplayValues();
+  for (let i = 0; i < names.length; i++) if (String(names[i][0]).trim().toLowerCase() === String(u).toLowerCase()) return i + 2;
+  return 0;
+}
+function getPrefs_(u) {
+  const sh = prefsSheet_(), r = prefsRow_(sh, u);
+  if (!r) { // nothing saved yet: start from the shared Rapid Recon link, if there is one
+    const g = getSettings_();
+    return { advUrl: g.advUrl || '', advName: g.advName || '', advTags: g.advTags || '', advNotes: g.advNotes || [] };
+  }
+  const v = sh.getRange(r, 1, 1, 5).getDisplayValues()[0];
+  return { advUrl: v[1], advName: v[2], advTags: v[3], advNotes: notesList_(v[4]) };
+}
+function savePrefs_(u, p) {
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    const cur = getPrefs_(u);
+    let advUrl = p.advUrl === undefined ? cur.advUrl : String(p.advUrl || '').trim();
+    if (advUrl && !/^https:\/\/[^\s]+$/i.test(advUrl)) throw new Error('The Rapid Recon link must start with https://');
+    const clean = function (v, n) { return String(v || '').replace(/[<>"]/g, '').trim().slice(0, n); };
+    const advName = p.advName === undefined ? cur.advName : clean(p.advName, 40);
+    const advTags = p.advTags === undefined ? cur.advTags : String(p.advTags || '').split(/\s*[,\n]\s*/).map(function (x) { return clean(x, 60); }).filter(String).slice(0, 40).join(', ');
+    const advNotes = p.advNotes === undefined ? cur.advNotes : notesList_(p.advNotes);
+    const sh = prefsSheet_();
+    const r = prefsRow_(sh, u) || Math.max(sh.getLastRow(), 1) + 1;
+    sh.getRange(r, 1, 1, 5).setNumberFormat('@').setValues([[u, advUrl, advName, advTags, JSON.stringify(advNotes)]]);
+    return getPrefs_(u);
+  } finally { lock.releaseLock(); }
+}
+
+/* ================================================================== */
+/* ================= Time clock (clock in/out, breaks, schedule, pay) ================= */
+// Everything is kept in a "Doc Search Time Clock" spreadsheet next to the users sheet.
+const TC_BOOK_NAME_ = 'Doc Search Time Clock';
+const TC_TABS_ = {
+  time: { tab: 'Time clock', cols: ['user', 'in', 'out', 'breaks', 'hours', 'inWhere', 'outWhere', 'photo', 'approved', 'edits', 'note', 'face', 'check'] },
+  shifts: { tab: 'Schedule', cols: ['user', 'start', 'end', 'role', 'location', 'status', 'note'] },
+  timeoff: { tab: 'Time off', cols: ['user', 'start', 'end', 'kind', 'status', 'note', 'from', 'to'] },
+  asks: { tab: 'Clock-ins to OK', cols: ['user', 'what', 'at', 'status', 'where', 'note', 'answeredBy', 'photo'] },
+  todos: { tab: 'Tasks', cols: ['user', 'text', 'due', 'status', 'from', 'doneAt'] },
+  fixes: { tab: 'Punch fixes', cols: ['user', 'kind', 'inAt', 'outAt', 'note', 'status', 'answeredBy', 'timeId'] },
+  msgs: { tab: 'Messages', cols: ['room', 'text'] }
+};
+const TC_JSON_ = { breaks: 1, edits: 1, photo: 1 };
+function tcBook_() {
+  const props = PropertiesService.getScriptProperties(); let id = props.getProperty('TC_BOOK_ID');
+  if (id) { try { return SpreadsheetApp.openById(id); } catch (e) {} }
+  const ss = SpreadsheetApp.create(TC_BOOK_NAME_);
+  try { DriveApp.getFileById(ss.getId()).moveTo(folder_()); } catch (e) {}
+  props.setProperty('TC_BOOK_ID', ss.getId());
+  return ss;
+}
+function tcSheet_(t) {
+  const T = TC_TABS_[t], ss = tcBook_(); let sh = ss.getSheetByName(T.tab);
+  const head = ['ID', 'Changed', 'By'].concat(T.cols);
+  if (!sh) {
+    const blank = ss.getSheets().length === 1 && ss.getSheets()[0].getLastRow() === 0 ? ss.getSheets()[0] : null;
+    if (blank) { blank.setName(T.tab); sh = blank; } else sh = ss.insertSheet(T.tab);
+    sh.getRange(1, 1, 1, head.length).setValues([head]).setFontWeight('bold'); sh.setFrozenRows(1);
+  } else if (sh.getLastColumn() < head.length) sh.getRange(1, 1, 1, head.length).setValues([head]).setFontWeight('bold');
+  return sh;
+}
+function tcRows_(t) {
+  const T = TC_TABS_[t], sh = tcSheet_(t), n = sh.getLastRow() - 1; if (n < 1) return [];
+  return sh.getRange(2, 1, n, 3 + T.cols.length).getDisplayValues().map(function (r, i) {
+    const o = { _row: i + 2, id: r[0], updated: r[1], by: r[2] };
+    T.cols.forEach(function (c, j) { const v = r[3 + j]; if (TC_JSON_[c]) { try { o[c] = v ? JSON.parse(v) : []; } catch (e) { o[c] = []; } } else o[c] = v; });
+    return o;
+  }).filter(function (o) { return o.id; });
+}
+function tcNow_() { return Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm'); }
+function tcSave_(t, rec, me) {
+  const T = TC_TABS_[t], sh = tcSheet_(t), lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    const rows = tcRows_(t), cur = rec.id ? rows.filter(function (o) { return o.id === rec.id; })[0] : null;
+    if (rec.id && !cur) throw new Error('That was deleted on another phone.');
+    const id = cur ? cur.id : t.charAt(0) + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), now = tcNow_();
+    const vals = [id, now, me.u].concat(T.cols.map(function (c) { const v = rec[c] !== undefined ? rec[c] : (cur ? cur[c] : ''); return TC_JSON_[c] ? JSON.stringify(v || []) : String(v == null ? '' : v).slice(0, 5000); }));
+    const row = cur ? cur._row : sh.getLastRow() + 1;
+    sh.getRange(row, 1, 1, vals.length).setNumberFormat('@').setValues([vals]);
+    const out = { id: id, updated: now, by: me.u }; T.cols.forEach(function (c, j) { out[c] = TC_JSON_[c] ? JSON.parse(vals[3 + j]) : vals[3 + j]; });
+    return out;
+  } finally { lock.releaseLock(); }
+}
+function tcDel_(t, id) {
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try { const r = tcRows_(t).filter(function (o) { return o.id === id; })[0]; if (r) tcSheet_(t).deleteRow(r._row); } finally { lock.releaseLock(); }
+}
+function tcStamp2ms_(s) { const m = String(s || '').match(/(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/); return m ? new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]).getTime() : NaN; }
+
+// Settings: where people can clock in, breaks (everyone / one person), alerts, pay summary.
+function tcCfg_() {
+  let o = {}; try { o = JSON.parse(PropertiesService.getScriptProperties().getProperty('TC_CFG') || '{}'); } catch (e) {}
+  const num = function (x, d, lo, hi) { x = +x; return isNaN(x) || x === 0 && d ? d : Math.max(lo, Math.min(hi, x)); };
+  const brks = function (L) { return (Array.isArray(L) ? L : []).slice(0, 30).map(function (x) { const at = /^\d{2}:\d{2}$/.test(String(x.at || '')) ? String(x.at) : ''; return { paid: !!x.paid, name: String(x.name || 'Break').replace(/[<>]/g, '').trim().slice(0, 30) || 'Break', at: at, after: at ? 0 : Math.max(0, Math.min(960, Math.round(+x.after || 0))), len: Math.max(5, Math.min(120, Math.round(+x.len || 15))) }; }).filter(function (x) { return x.at || x.after; }); };
+  const mails = function (v) { return String(v || '').split(/[,;\s]+/).filter(function (e) { return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e); }).slice(0, 5).join(', '); };
+  const flex = {}; if (o.flex && typeof o.flex === 'object') Object.keys(o.flex).slice(0, 500).forEach(function (u) { if (o.flex[u] && o.flex[u].on) flex[String(u).slice(0, 60)] = { on: true }; });
+  const plans = {}; if (o.plans && typeof o.plans === 'object') Object.keys(o.plans).slice(0, 500).forEach(function (u) { plans[String(u).slice(0, 60)] = brks(o.plans[u]); });
+  const al = o.alerts || {}, ps = o.paySum || {}, tx = ps.tax || {}, pct = function (x, d) { x = +x; return isNaN(x) ? d : Math.max(0, Math.min(60, Math.round(x * 100) / 100)); };
+  return {
+    gps: ['off', 'stamp', 'require'].indexOf(o.gps) >= 0 ? o.gps : 'stamp',
+    sites: (Array.isArray(o.sites) ? o.sites : []).slice(0, 20).map(function (x) { const poly = (Array.isArray(x.poly) ? x.poly : []).slice(0, 40).map(function (q) { return [+q[0], +q[1]]; }).filter(function (q) { return isFinite(q[0]) && isFinite(q[1]) && Math.abs(q[0]) <= 90 && Math.abs(q[1]) <= 180; }); const o2 = { name: String(x.name || 'Work').slice(0, 60), lat: +x.lat || 0, lng: +x.lng || 0, r: Math.max(15, Math.min(5000, +x.r || 150)), at: Math.max(0, +x.at || 0) }; if (poly.length >= 3) o2.poly = poly; return o2; }).filter(function (x) { return x.lat || x.lng; }),
+    saved: (Array.isArray(o.saved) ? o.saved : []).slice(0, 30).map(function (x) { const poly = (Array.isArray(x.poly) ? x.poly : []).slice(0, 40).map(function (q) { return [+q[0], +q[1]]; }).filter(function (q) { return isFinite(q[0]) && isFinite(q[1]) && Math.abs(q[0]) <= 90 && Math.abs(q[1]) <= 180; }); const o2 = { name: String(x.name || 'Work').slice(0, 60), lat: +x.lat || 0, lng: +x.lng || 0, r: Math.max(15, Math.min(5000, +x.r || 150)), at: Math.max(0, +x.at || 0) }; if (poly.length >= 3) o2.poly = poly; return o2; }).filter(function (x) { return x.lat || x.lng; }),
+    workArea: (Array.isArray(o.workArea) ? o.workArea : []).slice(0, 10).map(function (x) { const poly = (Array.isArray(x.poly) ? x.poly : []).slice(0, 40).map(function (q) { return [+q[0], +q[1]]; }).filter(function (q) { return isFinite(q[0]) && isFinite(q[1]) && Math.abs(q[0]) <= 90 && Math.abs(q[1]) <= 180; }); const o2 = { name: String(x.name || 'Work').slice(0, 60), lat: +x.lat || 0, lng: +x.lng || 0, r: Math.max(15, Math.min(5000, +x.r || 150)), at: Math.max(0, +x.at || 0) }; if (poly.length >= 3) o2.poly = poly; return o2; }).filter(function (x) { return x.lat || x.lng; }),
+    selfie: !!o.selfie, face: o.face !== false, faceTries: Math.max(1, Math.min(10, Math.round(+o.faceTries || 3))), weekOT: num(o.weekOT, 40, 0, 168), breakPaid: num(o.breakPaid, 0, 0, 60), weekStart: [0, 1, 6].indexOf(+o.weekStart) >= 0 ? +o.weekStart : 1,
+    breaks: brks(o.breaks), plans: plans, flex: flex, schedOnly: !!o.schedOnly, breakPunch: o.breakPunch !== false,
+    extras: (function () { const x = o.extras || {}; return { hours: x.hours !== false, fix: x.fix !== false, brk: x.brk !== false, open: x.open !== false }; })(), startCheck: (Array.isArray(o.startCheck) ? o.startCheck : []).map(function (q) { return String(q || '').replace(/[<>]/g, '').trim().slice(0, 120); }).filter(Boolean).slice(0, 10),
+    chat: tcChatCfg_(o.chat),
+    faceOff: (function () { const r = {}; if (o.faceOff && typeof o.faceOff === 'object') Object.keys(o.faceOff).slice(0, 500).forEach(function (u) { const v = o.faceOff[u]; if (v === 'web' || v === 'all') r[String(u).slice(0, 60)] = v; }); return r; })(),
+    announce: String(o.announce || '').replace(/[<>]/g, '').trim().slice(0, 600), announceAt: String(o.announceAt || '').slice(0, 20), announceBy: String(o.announceBy || '').slice(0, 60),
+    autoIn: !!o.autoIn, arriveAlert: !!o.arriveAlert, arriveMin: Math.max(1, Math.min(600, Math.round(+o.arriveMin || 10))), leaveAlert: !!o.leaveAlert, leaveMin: Math.max(1, Math.min(600, Math.round(+o.leaveMin || 5))),
+    offNotice: Math.max(0, Math.round(+o.offNotice || 0)), offNoticeU: (function () { const r = {}; if (o.offNoticeU && typeof o.offNoticeU === 'object') Object.keys(o.offNoticeU).slice(0, 500).forEach(function (u) { const v = +o.offNoticeU[u]; if (o.offNoticeU[u] !== '' && o.offNoticeU[u] !== null && isFinite(v)) r[String(u).slice(0, 60)] = Math.max(0, Math.round(v)); }); return r; })(),
+    alerts: { late: !!al.late, lateMin: num(al.lateMin, 5, 0, 120), brk: !!al.brk, brkMin: num(al.brkMin, 3, 0, 60), missed: !!al.missed, missedMin: num(al.missedMin, 30, 5, 240), phone: al.phone !== false, email: mails(al.email) },
+    paySum: { on: !!ps.on, day: [0, 1, 2, 3, 4, 5, 6].indexOf(+ps.day) >= 0 ? +ps.day : 1, hour: Math.max(0, Math.min(23, Math.round(+ps.hour || 8))), phone: ps.phone !== false, email: mails(ps.email), otRate: [1, 1.5, 2].indexOf(+ps.otRate) >= 0 ? +ps.otRate : 1.5, period: ['week', '2week', '3week', 'month'].indexOf(ps.period) >= 0 ? ps.period : 'week', anchor: /^\d{4}-\d{2}-\d{2}$/.test(String(ps.anchor || '')) ? ps.anchor : '', calc: ps.calc !== false,
+      tax: { on: !!tx.on, fed: pct(tx.fed, 10), state: pct(tx.state, 4), local: pct(tx.local, 0), ss: tx.ss !== false, med: tx.med !== false } }
+  };
+}
+function tcCfgFor_(me) { const c = tcCfg_(); c.faceMe = !!tcFaceGet_(me.u); c.chatMe = tcInChat_(me, c.chat); if (!isAdm_(me)) { c.chat.members = []; const fo = c.faceOff[me.u]; c.faceOff = {}; if (fo) c.faceOff[me.u] = fo; } if (!isAdm_(me)) { const mine = c.plans[me.u], fx = c.flex[me.u]; c.plans = {}; if (mine) c.plans[me.u] = mine; c.flex = {}; if (fx) c.flex[me.u] = fx; c.locOk = !tcNeedsOk_(c, me.u); const on = c.offNoticeU[me.u]; c.offNoticeU = {}; if (on !== undefined) c.offNoticeU[me.u] = on; c.paySum = { on: false }; c.alerts = { phone: false }; c.saved = []; } return c; }
+function tcSaveCfg_(p, me) {
+  const prev = tcCfg_(), nc = p.cfg || {}; nc.announce = String(nc.announce || '').trim(); if (nc.announce !== prev.announce) { nc.announceAt = nc.announce ? tcNow_() : ''; nc.announceBy = nc.announce && me ? me.u : ''; } else { nc.announceAt = prev.announceAt; nc.announceBy = prev.announceBy; }
+  PropertiesService.getScriptProperties().setProperty('TC_CFG', JSON.stringify(nc));
+  const c = tcCfg_();
+  if ((c.alerts.late || c.alerts.brk || c.alerts.missed || c.arriveAlert || c.leaveAlert) && (c.alerts.email || tcPushAny_())) tcEnsureWatch_();
+  return c;
+}
+function tcMeters_(a, b) { const R = 6371000, r = Math.PI / 180, dLat = (b.lat - a.lat) * r, dLng = (b.lng - a.lng) * r; const h = Math.sin(dLat / 2) * Math.sin(dLat / 2) + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dLng / 2) * Math.sin(dLng / 2); return 2 * R * Math.asin(Math.sqrt(h)); }
+function tcHours_(a, b, br, cfg, user) {
+  let ms = tcStamp2ms_(b) - tcStamp2ms_(a);
+  const due = user ? tcBreakDue_(tcBreakPlan_(cfg, user), tcStamp2ms_(a)) : [];
+  (br || []).forEach(function (x) {
+    if (!(x.s && x.e)) return;
+    const s = tcStamp2ms_(x.s), len = tcStamp2ms_(x.e) - s;
+    // A break taken near a planned paid break (within 45 minutes) counts as worked time, up to the planned length.
+    const near = due.filter(function (d) { return Math.abs(d.ms - s) <= 45 * 60000; }).sort(function (p, q) { return Math.abs(p.ms - s) - Math.abs(q.ms - s); })[0];
+    const paidMs = near && near.paid ? near.len * 60000 : (cfg.breakPaid || 0) * 60000;
+    ms -= Math.max(0, len - paidMs);
+  });
+  return Math.max(0, ms / 3600000);
+}
+// Clock in / out / break, checked here: the work address (geofence), the picture, no double clock-ins.
+// How far outside a work place a point is, in meters (0 = inside). Circle, or a drawn property line.
+function tcOutside_(here, x) {
+  if (!x.poly || x.poly.length < 3) return Math.max(0, tcMeters_(here, x) - x.r);
+  const k = 111320, cx = Math.cos(here.lat * Math.PI / 180), P = x.poly.map(function (q) { return [(q[1] - here.lng) * k * cx, (q[0] - here.lat) * k]; });
+  let inside = false, best = Infinity;
+  for (let i = 0, j = P.length - 1; i < P.length; j = i++) {
+    const a = P[i], b = P[j];
+    if ((a[1] > 0) !== (b[1] > 0) && 0 < (b[0] - a[0]) * (0 - a[1]) / (b[1] - a[1]) + a[0]) inside = !inside;
+    const dx = b[0] - a[0], dy = b[1] - a[1], L = dx * dx + dy * dy, t = L ? Math.max(0, Math.min(1, -(a[0] * dx + a[1] * dy) / L)) : 0;
+    best = Math.min(best, Math.sqrt(Math.pow(a[0] + t * dx, 2) + Math.pow(a[1] + t * dy, 2)));
+  }
+  return inside ? 0 : best;
+}
+function tcWhereCheck_(p, cfg, what) {
+  let where = '';
+  if (p.lat && p.lng) {
+    const here = { lat: +p.lat, lng: +p.lng }, near = cfg.sites.map(function (x) { return { x: x, d: tcOutside_(here, x) }; }).sort(function (a, b) { return a.d - b.d; })[0];
+    const inside = near && near.d <= Math.min(8, (+p.acc || 0) / 2);
+    where = here.lat.toFixed(5) + ',' + here.lng.toFixed(5) + (p.acc ? ' ±' + Math.round(+p.acc) + 'm' : '') + (near ? (inside ? ' @ ' + near.x.name : ' (' + Math.round(near.d * 3.28084) + ' ft outside ' + near.x.name + ')') : '');
+    if (cfg.gps === 'require' && cfg.sites.length && !inside) throw new Error('You’re about ' + Math.max(1, Math.round(near.d * 3.28084)).toLocaleString() + ' ft outside ' + near.x.name + '. You have to be at work to ' + (what === 'break' ? 'start or end a break' : 'clock ' + what) + '.');
+  } else if (cfg.gps === 'require' && cfg.sites.length) throw new Error('Turn on location so the time clock can see you’re at work.');
+  return where;
+}
+function tcPunch_(p, me, auto) {
+  const cfg = tcCfg_(), what = String(p.what || ''), now = tcNow_();
+  const where = tcWhereCheck_(p, cfg, what);
+  let face = '';
+  let check = '';
+  if (!auto && what === 'in' && cfg.startCheck.length) { let a = p.check; try { if (typeof a === 'string') a = JSON.parse(a); } catch (e) { a = null; } if (!Array.isArray(a) || a.length !== cfg.startCheck.length || a.some(function (x) { return !x; })) throw new Error('Answer the start-of-shift checklist first.'); check = cfg.startCheck.map(function (q) { return '✓ ' + q; }).join('; '); }
+  if (!auto && what === 'in' && tcNeedsOk_(cfg, me.u)) throw new Error('Open the time clock and tap “I agree” on the work area notice first.');
+  // An admin can let one person clock in without a picture: everywhere, or only on the website.
+  const fOff = cfg.faceOff[me.u], noPic = fOff === 'all' || (fOff === 'web' && p.__web);
+  if (auto) face = 'Auto: arrived at work';
+  else if (noPic && what === 'in' && (cfg.face || cfg.selfie)) face = 'No picture (allowed by admin)';
+  else if (cfg.face && what === 'in') face = tcFaceCheck_(p, me, what);
+  else if (cfg.selfie && what === 'in' && !p.photo) throw new Error('Take a quick picture to clock in.');
+  let photoId = '';
+  if (p.photo && String(p.photo).length < 4e6) {
+    try { const it = folder_().getFoldersByName('Doc Search time clock photos'), fo = it.hasNext() ? it.next() : folder_().createFolder('Doc Search time clock photos');
+      photoId = fo.createFile(Utilities.newBlob(Utilities.base64Decode(String(p.photo)), 'image/jpeg', me.u + ' ' + now.replace(':', '') + ' ' + what + '.jpg')).getId(); } catch (e) {}
+  }
+  const open = tcRows_('time').filter(function (r) { return r.user === me.u && r.in && !r.out; })[0];
+  if (what === 'in' && !open) tcCanIn_(cfg, me.u);
+  if (what === 'in') { if (open) throw new Error('You’re already clocked in since ' + open.in + '.'); return { row: tcSave_('time', { user: me.u, in: now, check: check, breaks: [], inWhere: where, photo: photoId ? [{ id: photoId, at: now, w: 'in' }] : [], face: face ? 'in ' + face : '' }, me) }; }
+  if (!open) throw new Error('You’re not clocked in.');
+  const br = Array.isArray(open.breaks) ? open.breaks.slice() : [];
+  if (what === 'break') { const last = br[br.length - 1]; if (last && !last.e) last.e = now; else br.push({ s: now }); return { row: tcSave_('time', { id: open.id, breaks: br }, me) }; }
+  if (what === 'out') {
+    br.forEach(function (b) { if (!b.e) b.e = now; });
+    return { row: tcSave_('time', { id: open.id, out: now, breaks: br, outWhere: where, photo: (open.photo || []).concat(photoId ? [{ id: photoId, at: now, w: 'out' }] : []), hours: tcHours_(open.in, now, br, cfg, open.user).toFixed(2), face: face ? [open.face, 'out ' + face].filter(String).join(' · ') : open.face }, me) };
+  }
+  throw new Error('Unknown clock action.');
+}
+function tcList_(p, me) {
+  const days = Math.max(7, Math.min(400, +p.days || 60)), from = Date.now() - days * 864e5;
+  let time = tcRows_('time').filter(function (r) { return tcStamp2ms_(r.in) >= from || !r.out; });
+  if (!isAdm_(me)) time = time.filter(function (r) { return r.user === me.u; });
+  let shifts = tcRows_('shifts').filter(function (s) { return tcStamp2ms_(s.end || s.start) >= from; });
+  if (!isAdm_(me)) shifts = shifts.filter(function (s) { return s.status !== 'Draft' && (s.user === me.u || !s.user); });
+  let off = tcRows_('timeoff').filter(function (o) { return tcStamp2ms_(String(o.end || o.start) + ' 23:59') >= from; });
+  if (!isAdm_(me)) off = off.filter(function (o) { return o.user === me.u; });
+  const strip = function (r) { const o = Object.assign({}, r); delete o._row; return o; };
+  let asks = tcRows_('asks').filter(function (a) { return a.status === 'Asked' || tcStamp2ms_(a.at) >= Date.now() - 2 * 864e5; });
+  if (!isAdm_(me)) asks = asks.filter(function (a) { return a.user === me.u; });
+  let todos = []; try { todos = tcRows_('todos').filter(function (t) { return t.status === 'Open' || tcStamp2ms_(t.doneAt) >= Date.now() - 7 * 864e5; }); } catch (e) {}
+  if (!isAdm_(me)) todos = todos.filter(function (t) { return t.user === me.u; });
+  let fixes = []; try { fixes = tcRows_('fixes').filter(function (f) { return f.status === 'Asked' || tcStamp2ms_(f.updated) >= Date.now() - 7 * 864e5; }); } catch (e) {}
+  if (!isAdm_(me)) fixes = fixes.filter(function (f) { return f.user === me.u; });
+  return { fixes: fixes.map(strip), todos: todos.map(strip), time: time.map(strip).reverse(), shifts: shifts.map(strip), timeoff: off.map(strip), asks: asks.map(strip), people: isAdm_(me) ? readUsers_().map(function (u) { return u.u; }) : [me.u] };
+}
+// Managers fix a shift; every change is kept with who, when and why.
+function tcEdit_(p, me) {
+  const r = tcRows_('time').filter(function (o) { return o.id === p.id; })[0]; if (!r) throw new Error('That shift no longer exists.');
+  if (p.remove) { tcDel_('time', r.id); return { removed: r.id }; }
+  const why = String(p.why || '').trim(); if (why.length < 3) throw new Error('Say why you’re changing it (it’s kept on record).');
+  const ch = { id: r.id }; ['in', 'out'].forEach(function (k) { if (p[k] !== undefined && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(String(p[k]))) ch[k] = String(p[k]); });
+  if (p.approved !== undefined) ch.approved = p.approved ? me.u + ' ' + tcNow_().slice(0, 10) : '';
+  const inV = ch.in || r.in, outV = ch.out !== undefined ? ch.out : r.out;
+  if (outV && tcStamp2ms_(outV) <= tcStamp2ms_(inV)) throw new Error('Clock-out has to be after clock-in.');
+  ch.edits = (r.edits || []).concat([{ by: me.u, at: tcNow_(), why: why.slice(0, 200), was: { in: r.in, out: r.out } }]).slice(-30);
+  if (outV) ch.hours = tcHours_(inV, outV, r.breaks, tcCfg_(), r.user).toFixed(2);
+  return { row: tcSave_('time', ch, me) };
+}
+function tcShift_(p, me) {
+  if (p.remove) { tcDel_('shifts', String(p.id)); return { removed: p.id }; }
+  const s = p.rec || {};
+  if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(String(s.start || '')) || !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(String(s.end || ''))) throw new Error('Pick the start and end times.');
+  if (tcStamp2ms_(s.end) <= tcStamp2ms_(s.start)) throw new Error('The shift has to end after it starts.');
+  return { row: tcSave_('shifts', { id: s.id || undefined, user: String(s.user || ''), start: s.start, end: s.end, role: String(s.role || '').slice(0, 60), location: String(s.location || '').slice(0, 80), status: s.status === 'Draft' ? 'Draft' : 'Published', note: String(s.note || '').slice(0, 300) }, me) };
+}
+function tcOff_(p, me) {
+  if (p.answer) { if (!isAdm_(me)) throw new Error('Only admins can answer time off.'); const r = tcRows_('timeoff').filter(function (o) { return o.id === p.id; })[0]; if (!r) throw new Error('That request is gone.'); return { row: tcSave_('timeoff', { id: r.id, status: p.answer === 'Yes' ? 'Yes' : 'No' }, me) }; }
+  if (p.remove) { const r = tcRows_('timeoff').filter(function (o) { return o.id === p.id; })[0]; if (r && (isAdm_(me) || (r.user === me.u && r.status === 'Asked'))) tcDel_('timeoff', r.id); return { removed: p.id }; }
+  const a = String(p.start || ''), b = String(p.end || p.start || '');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(a) || !/^\d{4}-\d{2}-\d{2}$/.test(b) || b < a) throw new Error('Pick the days you want off.');
+  const user = isAdm_(me) && p.user ? String(p.user) : me.u, hm = /^\d{2}:\d{2}$/;
+  let from = String(p.from || ''), to = String(p.to || '');
+  if (from || to) { if (!hm.test(from) || !hm.test(to)) throw new Error('Pick the start and end times.'); if (a === b && to <= from) throw new Error('The end time has to be after the start time.'); }
+  const given = isAdm_(me) && p.user;
+  if (!isAdm_(me)) tcNoticeCheck_(tcCfg_(), user, a);
+  const row = tcSave_('timeoff', { user: user, start: a, end: b, kind: String(p.kind || 'Day off').slice(0, 30), status: given ? 'Yes' : 'Asked', note: String(p.note || '').slice(0, 300), from: from, to: to }, me);
+  if (!given) { const A = tcCfg_().alerts; if (A.email) try { MailApp.sendEmail({ to: A.email, subject: user + ' asked for time off', body: user + ' asked for ' + row.kind.toLowerCase() + ': ' + a + (b !== a ? ' to ' + b : '') + (from ? ', ' + from + ' to ' + to : ', all day') + (row.note ? '\nNote: ' + row.note : '') + '\n\nAnswer it in Too Clean Dealership Detail: Clock → Manage the time clock → Schedule.', name: 'Too Clean Dealership Detail' }); } catch (e) { console.log('Time off email failed: ' + e.message); } }
+  return { row: row };
+}
+// Typed address → map point (OpenStreetMap's free lookup)
+function tcGeocode_(p) {
+  const q = String(p.q || '').trim().slice(0, 200); if (q.length < 5) throw new Error('Type the full address, like 12 Main St, Springfield, OH.');
+  const r = UrlFetchApp.fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&q=' + encodeURIComponent(q), { muteHttpExceptions: true, headers: { 'User-Agent': 'Doc Search time clock (Google Apps Script)', 'Accept-Language': 'en' } });
+  let L = []; try { L = JSON.parse(r.getContentText()); } catch (e) {}
+  if (!L.length) throw new Error('Couldn’t find that address. Check the spelling, or add the city and state.');
+  return { lat: +L[0].lat, lng: +L[0].lon, label: String(L[0].display_name || q).split(',').slice(0, 3).join(',').trim() };
+}
+// Pay rates (kept apart from the hours). Never bank or tax ID numbers.
+function tcRates_(p) {
+  const props = PropertiesService.getScriptProperties();
+  if (p.set) Object.keys(p.set).forEach(function (u) { const r = +p.set[u]; if (r > 0 && r < 10000) props.setProperty('RATE_' + u, String(r)); else props.deleteProperty('RATE_' + u); });
+  const out = {}; readUsers_().forEach(function (x) { const r = props.getProperty('RATE_' + x.u); if (r) out[x.u] = +r; }); return { rates: out };
+}
+function tcBreakPlan_(cfg, u) { return cfg.plans && cfg.plans[u] && cfg.plans[u].length ? cfg.plans[u] : (cfg.breaks || []); }
+function tcBreakDue_(plan, inMs) {
+  return plan.map(function (b) {
+    if (b.at) { const d = new Date(inMs), hm = b.at.split(':'); d.setHours(+hm[0], +hm[1], 0, 0); if (d.getTime() < inMs) d.setDate(d.getDate() + 1); return { ms: d.getTime(), len: b.len, name: b.name, paid: b.paid }; }
+    return { ms: inMs + b.after * 60000, len: b.len, name: b.name, paid: b.paid };
+  }).sort(function (a, b) { return a.ms - b.ms; });
+}
+// Break and lateness events since the phone last asked. Each fires once: its time falls between "since" and now.
+function tcEvents_(me, since, boss) {
+  const out = [], cfg = tcCfg_(), nowMs = Date.now(), sMs = tcStamp2ms_(since); if (!isFinite(sMs)) return out;
+  const hit = function (ms) { return ms > sMs && ms <= nowMs; }, hm = function (ms) { return Utilities.formatDate(new Date(ms), Session.getScriptTimeZone(), 'h:mm a'); };
+  const rows = tcRows_('time'), watchAll = boss || (isAdm_(me) && cfg.alerts.phone), isMe = function (u) { return !boss && u === me.u; };
+  rows.filter(function (r) { return r.in && !r.out && (isMe(r.user) || watchAll); }).forEach(function (r) {
+    const plan = tcBreakPlan_(cfg, r.user), due = tcBreakDue_(plan, tcStamp2ms_(r.in)), br = r.breaks || [], open = br.filter(function (b) { return b.s && !b.e; })[0];
+    if (open) {
+      const pb = plan[br.indexOf(open)] || plan[plan.length - 1], len = pb ? pb.len : 30, nm = (pb && pb.name || 'Break').toLowerCase(), end = tcStamp2ms_(open.s) + len * 60000;
+      if (isMe(r.user) && hit(end)) out.push({ k: 'brkEnd', id: r.id + br.length, title: 'Your ' + nm + ' is over', text: 'Clock back in now. It ended at ' + hm(end) + '.' });
+      if (!isMe(r.user) && cfg.alerts.brk && cfg.breakPunch && hit(end + cfg.alerts.brkMin * 60000)) out.push({ k: 'brkLate', id: r.id + br.length, title: r.user + ' is late back from ' + nm, text: 'Their ' + len + '-minute ' + nm + ' ended at ' + hm(end) + ' and they haven’t clocked back in.' });
+    }
+    due.forEach(function (d, i) {
+      if (i < br.length) return; const nm = (d.name || 'Break').toLowerCase();
+      if (isMe(r.user) && !open && hit(d.ms)) out.push({ k: 'brkDue', id: r.id + 'd' + i, title: 'Time for your ' + nm, text: 'Take your ' + d.len + '-minute ' + nm + ' now.' });
+      if (!isMe(r.user) && cfg.alerts.missed && cfg.breakPunch && hit(d.ms + cfg.alerts.missedMin * 60000)) out.push({ k: 'brkMiss', id: r.id + 'm' + i, title: r.user + ' hasn’t taken their ' + nm, text: 'It was due at ' + hm(d.ms) + '.' });
+    });
+  });
+  const off = tcRows_('timeoff').filter(function (o) { return o.status === 'Yes'; });
+  tcRows_('shifts').filter(function (x) { return x.status !== 'Draft' && x.user && (isMe(x.user) || watchAll); }).forEach(function (x) {
+    const st = tcStamp2ms_(x.start), day = String(x.start).slice(0, 10); if (!isFinite(st)) return;
+    if (off.some(function (o) { return o.user === x.user && o.start <= day && (o.end || o.start) >= day; })) return;
+    if (rows.some(function (r) { const a = tcStamp2ms_(r.in); return r.user === x.user && a >= st - 3 * 3600000 && a <= nowMs; })) return;
+    const grace = cfg.alerts.lateMin * 60000;
+    if (isMe(x.user) && hit(st + Math.max(grace, 60000))) out.push({ k: 'lateMe', id: x.id, title: 'Your shift started at ' + hm(st), text: 'You haven’t clocked in yet.' });
+    if (!isMe(x.user) && cfg.alerts.late && hit(st + grace)) out.push({ k: 'late', id: x.id, title: x.user + ' hasn’t clocked in', text: 'Their shift started at ' + hm(st) + (x.location ? ' at ' + x.location : '') + '.' });
+  });
+  return out;
+}
+// Everything new for this person since the last time their phone asked (schedule changes, time off answers, alerts, pay summary).
+function tcNotify_(p, me) {
+  const since = String(p.since || ''), out = [];
+  if (since) {
+    try { tcEvents_(me, since, false).forEach(function (x) { if (!(String(p.local || '') === '1' && (x.k === 'brkDue' || x.k === 'brkEnd'))) out.push(x); }); } catch (e) {}
+    const mine = tcRows_('shifts').filter(function (s) { return s.user === me.u && s.status !== 'Draft' && s.updated > since && s.by !== me.u; });
+    if (mine.length) out.push({ k: 'shift', id: 'shifts', title: 'Your schedule changed', text: mine.slice(0, 4).map(function (s) { return String(s.start).slice(5, 16).replace('-', '/'); }).join(', ') });
+    tcRows_('timeoff').filter(function (o) { return o.user === me.u && o.updated > since && o.by !== me.u && (o.status === 'Yes' || o.status === 'No'); }).forEach(function (o) { out.push({ k: 'off', id: o.id, title: 'Time off ' + (o.status === 'Yes' ? 'approved' : 'turned down'), text: o.start + (o.end !== o.start ? ' – ' + o.end : '') }); });
+    tcRows_('asks').filter(function (a) { return a.user === me.u && a.updated > since && a.status !== 'Asked'; }).forEach(function (a) { out.push({ k: 'okd', id: a.id, title: a.status === 'Yes' ? 'You’re clocked ' + a.what + ' (OK’d by ' + a.answeredBy + ')' : 'Your clock ' + a.what + ' wasn’t OK’d', text: a.status === 'Yes' ? 'Time used: ' + a.at.slice(11) + ', when you asked.' : 'Talk to ' + (a.answeredBy || 'your admin') + '.' }); });
+    if (isAdm_(me)) {
+      tcRows_('asks').filter(function (a) { return a.status === 'Asked' && a.updated > since && a.user !== me.u; }).forEach(function (a) { out.push({ k: 'okask', id: a.id, title: a.user + ' needs you to OK their clock ' + a.what, text: 'Their camera isn’t working. Asked at ' + a.at.slice(11) + '. Open Doc Search → Clock to OK it.' }); });
+      const asked = tcRows_('timeoff').filter(function (o) { return o.status === 'Asked' && o.updated > since; }); if (asked.length) out.push({ k: 'ask', id: 'asked', title: 'Time off to answer', text: asked.map(function (o) { return o.user + ' (' + o.start + ')'; }).join(', ') });
+      try { const pr = PropertiesService.getScriptProperties(), at = pr.getProperty('PAYSUM_AT') || ''; if (at > since && tcCfg_().paySum.phone) { const t = JSON.parse(pr.getProperty('PAYSUM_TEXT') || '{}'); out.push({ k: 'pay', id: t.from, title: 'Hours and pay: ' + t.from + ' to ' + t.to, text: t.people + (t.people === 1 ? ' person · ' : ' people · ') + (+t.hours || 0).toFixed(2) + ' hours' + (t.gross ? ' · ' + tcMoney_(t.gross) + ' owed' + (t.taxes ? ' (' + tcMoney_(t.net) + ' after taxes)' : '') : '') }); } } catch (e) {}
+    }
+  }
+  return { now: tcNow_(), items: out.slice(0, 20) };
+}
+// The pay period that holds today (back = 0) or the one before it (back = 1), as [start, end) dates.
+function payPeriodRange_(P, weekStart, back) {
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  if (P.period === 'month') { const s = new Date(today.getFullYear(), today.getMonth() - back, 1); return [s, new Date(s.getFullYear(), s.getMonth() + 1, 1)]; }
+  const n = { week: 1, '2week': 2, '3week': 3 }[P.period] || 1;
+  let anchor = /^\d{4}-\d{2}-\d{2}$/.test(String(P.anchor || '')) ? new Date(+P.anchor.slice(0, 4), +P.anchor.slice(5, 7) - 1, +P.anchor.slice(8, 10)) : new Date(2026, 0, 1);
+  if (!P.anchor) while (anchor.getDay() !== weekStart) anchor.setDate(anchor.getDate() + 1);
+  const days = Math.round((today - anchor) / 864e5), k = Math.floor(days / (7 * n)) - back;
+  const s = new Date(anchor); s.setDate(s.getDate() + k * 7 * n); const e = new Date(s); e.setDate(e.getDate() + 7 * n);
+  return [s, e];
+}
+function tcMoney_(n) { return '$' + (+n || 0).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
+// Hours and pay for one week (0 = this week so far, 1 = the week that just ended).
+function tcPayReport_(p) {
+  const cfg = tcCfg_(), tz = Session.getScriptTimeZone(), props = PropertiesService.getScriptProperties();
+  const wb = p && p.weeksBack !== undefined && p.weeksBack !== '' ? Math.max(0, Math.min(60, Math.round(+p.weeksBack) || 0)) : 1; // 0 = this pay period so far, 1 = the one that just ended
+  const rg = payPeriodRange_(cfg.paySum, cfg.weekStart, wb), start = rg[0], end = rg[1];
+  const a = start.getTime(), b = end.getTime(), by = {}, OT = cfg.weekOT || 40;
+  tcRows_('time').forEach(function (r) { const t = tcStamp2ms_(r.in); if (!(t >= a && t < b)) return; const h = r.out ? (+r.hours || tcHours_(r.in, r.out, r.breaks, cfg, r.user)) : 0; const x = by[r.user] = by[r.user] || { hours: 0, shifts: 0, open: 0, weeks: {} }; x.hours += h; x.shifts++; if (!r.out) x.open++;
+    const ws = new Date(t); ws.setHours(0, 0, 0, 0); while (ws.getDay() !== cfg.weekStart) ws.setDate(ws.getDate() - 1); const wk = ws.getTime(); x.weeks[wk] = (x.weeks[wk] || 0) + h; });
+  const T = cfg.paySum.tax, r2 = function (n) { return Math.round(n * 100) / 100; };
+  const rows = Object.keys(by).sort().map(function (u) {
+    const x = by[u], rate = cfg.paySum.calc ? +props.getProperty('RATE_' + u) || 0 : 0, ot = Object.keys(x.weeks).reduce(function (n, k) { return n + Math.max(0, x.weeks[k] - OT); }, 0), reg = x.hours - ot; // overtime counted week by week
+    const gross = rate ? reg * rate + ot * rate * cfg.paySum.otRate : 0, taxes = T.on && gross ? gross * ((T.fed + T.state + T.local) / 100 + (T.ss ? 0.062 : 0) + (T.med ? 0.0145 : 0)) : 0;
+    return { user: u, hours: r2(x.hours), reg: r2(reg), ot: r2(ot), shifts: x.shifts, open: x.open, rate: rate, gross: r2(gross), taxes: r2(taxes), net: r2(gross - taxes) };
+  });
+  const sum = function (k) { return r2(rows.reduce(function (n, r) { return n + r[k]; }, 0)); };
+  return { from: Utilities.formatDate(start, tz, 'yyyy-MM-dd'), to: Utilities.formatDate(new Date(b - 864e5), tz, 'yyyy-MM-dd'), rows: rows, hours: sum('hours'), gross: sum('gross'), taxes: sum('taxes'), net: sum('net'), tax: T, otRate: cfg.paySum.otRate, calc: cfg.paySum.calc, period: cfg.paySum.period };
+}
+function tcPaySumJob_() {
+  const cfg = tcCfg_(), P = cfg.paySum; if (!P.on || weekdayNow_() !== P.day || hourNow_() < P.hour) return;
+  const props = PropertiesService.getScriptProperties(), rep = tcPayReport_({}); if (props.getProperty('PAYSUM_DONE') === rep.from) return;
+  props.setProperty('PAYSUM_DONE', rep.from); props.setProperty('PAYSUM_AT', tcNow_());
+  props.setProperty('PAYSUM_TEXT', JSON.stringify({ from: rep.from, to: rep.to, people: rep.rows.length, hours: rep.hours, gross: rep.gross, net: rep.net, taxes: rep.taxes }));
+  if (!P.email) return;
+  const money = rep.gross > 0, th = function (h) { return '<th style="text-align:left;padding:6px 10px;border-bottom:1px solid #ccd">' + h + '</th>'; }, td = function (v) { return '<td style="padding:6px 10px;border-bottom:1px solid #eef">' + v + '</td>'; };
+  const head = '<tr>' + ['Who', 'Hours', 'Overtime'].concat(money ? ['Rate', 'Owed'].concat(rep.tax.on ? ['Est. taxes', 'Take-home'] : []) : []).map(th).join('') + '</tr>';
+  const body = rep.rows.map(function (r) { return '<tr>' + td(esc_(r.user)) + td(r.hours.toFixed(2) + (r.open ? ' (still clocked in)' : '')) + td(r.ot.toFixed(2)) + (money ? td(r.rate ? tcMoney_(r.rate) + '/hr' : 'no rate') + td(tcMoney_(r.gross)) + (rep.tax.on ? td(tcMoney_(r.taxes)) + td(tcMoney_(r.net)) : '') : '') + '</tr>'; }).join('');
+  const html = '<div style="font-family:system-ui,sans-serif;color:#0d1b3d"><h2 style="margin:0 0 4px">Hours and pay</h2><p style="color:#556">' + rep.from + ' to ' + rep.to + '</p><p><b>' + rep.hours.toFixed(2) + ' hours</b>' + (money ? ' · <b>' + tcMoney_(rep.gross) + ' owed</b>' + (rep.tax.on ? ' · about ' + tcMoney_(rep.taxes) + ' in taxes · ' + tcMoney_(rep.net) + ' take-home' : '') : '') + '</p><table style="border-collapse:collapse;font-size:14px">' + head + body + '</table>' + (rep.tax.on ? '<p style="color:#778;font-size:12px">Taxes are a rough estimate from the percentages in your settings, not tax advice.</p>' : '') + '</div>';
+  try { MailApp.sendEmail({ to: P.email, subject: 'Hours and pay ' + rep.from + ' to ' + rep.to + (money ? ' · ' + tcMoney_(rep.gross) : ''), htmlBody: html, body: rep.rows.map(function (r) { return r.user + ': ' + r.hours.toFixed(2) + ' h' + (money ? ', ' + tcMoney_(r.gross) : ''); }).join('\n'), name: 'Too Clean Dealership Detail' }); } catch (e) { console.log('Pay summary email failed: ' + e.message); }
+}
+function tcEnsureWatch_() {
+  try { if (ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === 'tcWatchJob'; })) return; ScriptApp.newTrigger('tcWatchJob').timeBased().everyMinutes(10).create(); } catch (e) { console.log('Could not start email alerts: ' + e.message); }
+}
+// Every 10 minutes: late / break alerts by email to the addresses in the time clock settings.
+function tcWatchJob() {
+  try { tcArriveWatch_(); } catch (e) { console.log('Arrival check: ' + e.message); }
+  try { tcLeaveWatch_(); } catch (e) { console.log('Leave check: ' + e.message); }
+  const A = tcCfg_().alerts, props = PropertiesService.getScriptProperties(), now = tcNow_();
+  if (!(A.email || tcPushAny_()) || !(A.late || A.brk || A.missed)) return;
+  const since = props.getProperty('TC_WATCH_SINCE') || now; props.setProperty('TC_WATCH_SINCE', now); if (since === now) return;
+  const ev = tcEvents_({ u: '\u0000', role: 'master' }, since, true).filter(function (x) { return ['late', 'brkLate', 'brkMiss'].indexOf(x.k) >= 0; });
+  if (!ev.length) return;
+  ev.forEach(function (x) { tcPushAdmins_(x.title, x.text); });
+  if (A.email) try { MailApp.sendEmail({ to: A.email, subject: ev.length === 1 ? ev[0].title : ev.length + ' time clock alerts', body: ev.map(function (x) { return '• ' + x.title + ' — ' + x.text; }).join('\n') + '\n\nChange these alerts in Too Clean Dealership Detail: Clock → Breaks & alerts.', name: 'Too Clean Dealership Detail' }); } catch (e) { console.log('Alert email failed: ' + e.message); }
+}
+function tcPhoto_(p, me) {
+  const r = tcRows_('time').filter(function (o) { return o.id === p.item; })[0]; if (!r || !(r.photo || []).some(function (x) { return x.id === p.id; })) throw new Error('Picture not found.');
+  const f = DriveApp.getFileById(p.id); return { b64: Utilities.base64Encode(f.getBlob().getBytes()), mime: f.getMimeType() };
+}
+// Reads a picture, PDF or Word file of a schedule and returns its text (Google Drive's own text reader). The copy is deleted right after.
+function tcReadFile_(p) {
+  const b64 = String(p.b64 || ''), mime = String(p.mime || 'image/jpeg').slice(0, 120);
+  if (!b64 || b64.length > 14e6) throw new Error('Pick a picture, PDF or Word file under 10 MB.');
+  if (/^text\//.test(mime)) return { text: Utilities.newBlob(Utilities.base64Decode(b64)).getDataAsString() };
+  const tok = ScriptApp.getOAuthToken(), bd = 'tcread' + Date.now();
+  const head = '--' + bd + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' + JSON.stringify({ title: 'schedule (reading)', mimeType: mime }) + '\r\n--' + bd + '\r\nContent-Type: ' + mime + '\r\nContent-Transfer-Encoding: base64\r\n\r\n';
+  const body = Utilities.newBlob(head).getBytes().concat(Utilities.newBlob(b64).getBytes()).concat(Utilities.newBlob('\r\n--' + bd + '--').getBytes());
+  const r = UrlFetchApp.fetch('https://www.googleapis.com/upload/drive/v2/files?uploadType=multipart&convert=true&ocr=true&ocrLanguage=en', { method: 'post', contentType: 'multipart/related; boundary=' + bd, payload: body, headers: { Authorization: 'Bearer ' + tok }, muteHttpExceptions: true });
+  let j = {}; try { j = JSON.parse(r.getContentText()); } catch (e) {}
+  if (!j.id) throw new Error('Couldn’t read that file. Try a clearer picture, a PDF, or a Word file.');
+  try {
+    const t = UrlFetchApp.fetch('https://www.googleapis.com/drive/v2/files/' + j.id + '/export?mimeType=text/plain', { headers: { Authorization: 'Bearer ' + tok }, muteHttpExceptions: true });
+    return { text: t.getContentText().slice(0, 20000) };
+  } finally { try { DriveApp.getFileById(j.id).setTrashed(true); } catch (e) {} }
+}
+// Many shifts at once (from a weekly pattern): skips any that already exist for that person and start time.
+function tcShifts_(p, me) {
+  const list = (Array.isArray(p.list) ? p.list : []).slice(0, 400), have = {}, made = [];
+  tcRows_('shifts').forEach(function (s) { have[s.user + '|' + s.start] = 1; });
+  list.forEach(function (s) { if (!s.user || have[s.user + '|' + s.start] || !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(String(s.start)) || !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(String(s.end))) return; have[s.user + '|' + s.start] = 1; made.push(tcSave_('shifts', { user: String(s.user), start: s.start, end: s.end, location: String(s.location || '').slice(0, 80), status: 'Published', note: String(s.note || '').slice(0, 300) }, me)); });
+  return { rows: made };
+}
+// Which actions each level can use. Level 1: the time clock only. Level 2: adding to today's sheet, plus the time clock.
+const TC_ACTIONS_ = ['tcCfg', 'tcPunch', 'tcArrive', 'tcLocOk', 'tcTodoDone', 'tcFix', 'tcTake', 'tcList', 'tcOff', 'tcNotify', 'tcFace', 'tcAsk'];
+function tcRoute_(p, me) {
+  switch (p.action) {
+    case 'tcCfg': return { cfg: tcCfgFor_(me) };
+    case 'tcPunch': return tcPunch_(p, me);
+    case 'tcArrive': return tcArrive_(p, me);
+    case 'tcLocOk': return tcLocOk_(p, me);
+    case 'tcTodoDone': return tcTodoDone_(p, me);
+    case 'tcFix': return tcFix_(p, me);
+    case 'tcTake': return tcTake_(p, me);
+    case 'tcList': return tcList_(p, me);
+    case 'tcOff': return tcOff_(p, me);
+    case 'tcNotify': return tcNotify_(p, me);
+    case 'tcFace': return tcFace_(p, me);
+    case 'tcAsk': return tcAsk_(p, me);
+    case 'tcChat': return tcChat_(p, me);
+    case 'tcCall': return tcCall_(p, me);
+  }
+  if (!isAdm_(me)) throw new Error('Only admins can do that.');
+  switch (p.action) {
+    case 'tcSaveCfg': return { cfg: tcSaveCfg_(p, me) };
+    case 'tcTodoSave': return tcTodoSave_(p, me);
+    case 'tcFixAnswer': return tcFixAnswer_(p, me);
+    case 'tcEdit': return tcEdit_(p, me);
+    case 'tcShift': return tcShift_(p, me);
+    case 'tcGeocode': return tcGeocode_(p);
+    case 'tcRates': return tcRates_(p);
+    case 'tcPayReport': return tcPayReport_(p);
+    case 'tcPhoto': return tcPhoto_(p, me);
+    case 'tcFacePhoto': return tcFacePhoto_(p);
+    case 'tcAskAnswer': return tcAskAnswer_(p, me);
+    case 'tcAskPhoto': return tcAskPhoto_(p);
+    case 'tcPush': return tcPush_(p, me);
+    case 'tcReadFile': return tcReadFile_(p);
+    case 'tcShifts': return tcShifts_(p, me);
+  }
+  throw new Error('Unknown action.');
+}
+
+
+/* ---- Face check at clock in and out ----
+   The phone turns a picture into a face code (128 numbers). Only that code is kept, scrambled with the access key,
+   in the script's private settings. The picture from setup is kept in Drive so admins can see who set it up. */
+function tcFaceKey_(u) { return 'FACE_' + Utilities.base64EncodeWebSafe(Utilities.newBlob(String(u)).getBytes()).slice(0, 80); }
+function tcFaceStream_(n, salt) {
+  const out = []; let i = 0;
+  while (out.length < n) { const h = Utilities.computeHmacSha256Signature(Utilities.newBlob(salt + ':' + (i++)).getBytes(), Utilities.newBlob(String(KEY_())).getBytes()); for (let j = 0; j < h.length && out.length < n; j++) out.push(h[j] & 255); }
+  return out;
+}
+function tcFaceSeal_(obj) {
+  const salt = Utilities.getUuid(), b = Utilities.newBlob(JSON.stringify(obj)).getBytes(), k = tcFaceStream_(b.length, salt);
+  return salt + '.' + Utilities.base64Encode(b.map(function (x, i) { return ((x & 255) ^ k[i]) << 24 >> 24; }));
+}
+function tcFaceOpen_(str) {
+  try { const i = str.indexOf('.'), salt = str.slice(0, i), b = Utilities.base64Decode(str.slice(i + 1)), k = tcFaceStream_(b.length, salt);
+    return JSON.parse(Utilities.newBlob(b.map(function (x, j) { return ((x & 255) ^ k[j]) << 24 >> 24; })).getDataAsString()); } catch (e) { return null; }
+}
+function tcFaceGet_(u) { const v = PropertiesService.getScriptProperties().getProperty(tcFaceKey_(u)); return v ? tcFaceOpen_(v) : null; }
+function tcFaceVec_(v) { if (!Array.isArray(v) || v.length !== 128) return null; const o = v.map(Number); return o.every(isFinite) ? o.map(function (x) { return Math.round(x * 1e4) / 1e4; }) : null; }
+function tcFaceDist_(a, b) { let s = 0; for (let i = 0; i < 128; i++) { const d = a[i] - b[i]; s += d * d; } return Math.sqrt(s); }
+const TC_FACE_MATCH_ = 0.5;
+function tcFaceSavePhoto_(b64, name) {
+  if (!b64 || String(b64).length > 4e6) return '';
+  try { const it = folder_().getFoldersByName('Doc Search time clock photos'), fo = it.hasNext() ? it.next() : folder_().createFolder('Doc Search time clock photos');
+    return fo.createFile(Utilities.newBlob(Utilities.base64Decode(String(b64)), 'image/jpeg', name + '.jpg')).getId(); } catch (e) { return ''; }
+}
+function tcFace_(p, me) {
+  const props = PropertiesService.getScriptProperties();
+  if (p.reset) { if (!isAdm_(me)) throw new Error('Only admins can reset a face check.'); props.deleteProperty(tcFaceKey_(String(p.reset))); return { reset: p.reset }; }
+  if (p.list) { if (!isAdm_(me)) throw new Error('Only admins can see that.'); const out = {}; readUsers_().forEach(function (x) { const f = tcFaceGet_(x.u); if (f) out[x.u] = { at: f.at, photo: !!f.photo }; }); return { faces: out }; }
+  if (p.enroll) {
+    if (!p.consent) throw new Error('Agree to the face check first.');
+    if (tcFaceGet_(me.u) && !p.redo) throw new Error('Your face check is already set up. Ask an admin to reset it.');
+    const L = (Array.isArray(p.enroll) ? p.enroll : []).map(tcFaceVec_).filter(Boolean).slice(0, 3);
+    if (L.length < 2) throw new Error('Take both pictures.');
+    if (tcFaceDist_(L[0], L[1]) > TC_FACE_MATCH_) throw new Error('The two pictures didn’t look like the same person. Try again in good light.');
+    const at = tcNow_(), photo = tcFaceSavePhoto_(p.photo, me.u + ' face setup ' + at.replace(':', ''));
+    props.setProperty(tcFaceKey_(me.u), tcFaceSeal_({ v: L, at: at, photo: photo }));
+    return { ok: true, at: at };
+  }
+  return { enrolled: !!tcFaceGet_(me.u) };
+}
+function tcFacePhoto_(p) {
+  const f = tcFaceGet_(String(p.user || '')); if (!f || !f.photo) throw new Error('No setup picture.');
+  const file = DriveApp.getFileById(f.photo); return { b64: Utilities.base64Encode(file.getBlob().getBytes()), mime: file.getMimeType() };
+}
+// Called by tcPunch_. Throws when the face doesn't match. Returns a short note kept with the punch.
+function tcFaceCheck_(p, me, what) {
+  const f = tcFaceGet_(me.u); if (!f) throw new Error('FACE_SETUP: Set up your face check first.');
+  const v = tcFaceVec_(p.face); if (!v) throw new Error('Take a picture of your face to clock ' + what + '.');
+  if (!p.photo) throw new Error('Take a picture of your face to clock ' + what + '.');
+  const props = PropertiesService.getScriptProperties(), fk = 'FACEFAIL_' + tcFaceKey_(me.u).slice(5), day = tcNow_().slice(0, 10), lim = tcCfg_().faceTries;
+  let fails = {}; try { fails = JSON.parse(props.getProperty(fk) || '{}'); } catch (e) {}
+  if (fails.day !== day) fails = { day: day, n: 0 };
+  if (fails.n >= lim) throw new Error('FACE_LOCK: Too many face check tries today. A manager has to OK your clock ' + what + '.');
+  const d = Math.min.apply(null, f.v.map(function (x) { return tcFaceDist_(x, v); }));
+  if (d > TC_FACE_MATCH_) {
+    fails.n++; props.setProperty(fk, JSON.stringify(fails));
+    tcFaceSavePhoto_(p.photo, me.u + ' NO MATCH ' + tcNow_().replace(':', '') + ' ' + what);
+    if (fails.n >= lim) throw new Error('FACE_LOCK: Your face didn’t match ' + me.u + '’s face check ' + fails.n + (fails.n === 1 ? ' time' : ' times') + '. A manager has to OK your clock ' + what + '.');
+    const left = lim - fails.n;
+    throw new Error('Your face didn’t match ' + me.u + '’s face check. Try again facing the camera in good light. ' + left + (left === 1 ? ' try' : ' tries') + ' left before a manager has to OK it.');
+  }
+  if (fails.n) props.deleteProperty(fk);
+  return 'face ok';
+}
+
+/* ---- Camera not working: ask an admin to OK the clock in/out. It counts from the time they asked. ---- */
+function tcAsk_(p, me) {
+  const cfg = tcCfg_(), what = p.what === 'out' ? 'out' : 'in';
+  if (p.cancel) { const a = tcRows_('asks').filter(function (x) { return x.id === p.cancel && x.user === me.u && x.status === 'Asked'; })[0]; if (a) tcDel_('asks', a.id); return { removed: p.cancel }; }
+  if (tcRows_('asks').some(function (a) { return a.user === me.u && a.status === 'Asked'; })) throw new Error('You already asked. Wait for an admin to answer.');
+  const open = tcRows_('time').filter(function (r) { return r.user === me.u && r.in && !r.out; })[0];
+  if (what === 'in' && open) throw new Error('You’re already clocked in since ' + open.in + '.');
+  if (what === 'out' && !open) throw new Error('You’re not clocked in.');
+  if (cfg.sites.length) { try { tcWhereCheck_(p, { gps: 'require', sites: cfg.sites }, what); } catch (e) { throw new Error(/location/.test(e.message) ? 'Turn on location. You have to be in the clock-in area to ask a manager.' : 'You’re not in the clock-in area.'); } }
+  const where = tcWhereCheck_(p, cfg, what), at = tcNow_(), photo = '';
+  const row = tcSave_('asks', { user: me.u, what: what, at: at, status: 'Asked', where: where, note: String(p.note || '').slice(0, 200), photo: photo }, me);
+  tcPushAdmins_(me.u + ' needs you to OK their clock ' + what, 'Asked at ' + Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'h:mm a') + ' from inside your clock-in area. OK it in Doc Search → Clock.');
+  const A = cfg.alerts; if (A.email) try { MailApp.sendEmail({ to: A.email, subject: me.u + ' needs you to OK their clock ' + what, body: me.u + ' tried to clock ' + what + ' at ' + at.slice(11) + ' but their camera or face check didn’t work. They were inside your clock-in area.' + (where ? '\nWhere they were: ' + where : '') + (row.note ? '\nNote: ' + row.note : '') + '\n\nTo OK it, open Too Clean Dealership Detail → Clock and tap OK. They’ll be clocked ' + what + ' at ' + at.slice(11) + ', the time they asked, no matter when you answer.', name: 'Too Clean Dealership Detail' }); } catch (e) {}
+  return { row: row };
+}
+function tcAskAnswer_(p, me) {
+  const a = tcRows_('asks').filter(function (x) { return x.id === p.id; })[0]; if (!a) throw new Error('That request is gone.');
+  if (a.status !== 'Asked') throw new Error('Already answered by ' + (a.answeredBy || 'an admin') + '.');
+  if (p.answer !== 'Yes') return { row: tcSave_('asks', { id: a.id, status: 'No', answeredBy: me.u }, me) };
+  PropertiesService.getScriptProperties().deleteProperty('FACEFAIL_' + tcFaceKey_(a.user).slice(5));
+  const cfg = tcCfg_(), open = tcRows_('time').filter(function (r) { return r.user === a.user && r.in && !r.out; })[0], note = 'OK’d by ' + me.u + ' (no camera)';
+  let t;
+  if (a.what === 'in') { if (open) throw new Error(a.user + ' is already clocked in.'); t = tcSave_('time', { user: a.user, in: a.at, breaks: [], inWhere: a.where, photo: [], face: 'in ' + note }, me); }
+  else {
+    if (!open) throw new Error(a.user + ' isn’t clocked in.');
+    const br = (Array.isArray(open.breaks) ? open.breaks : []).map(function (b) { return b.e ? b : { s: b.s, e: a.at < b.s ? b.s : a.at }; });
+    t = tcSave_('time', { id: open.id, out: a.at, breaks: br, outWhere: a.where, hours: tcHours_(open.in, a.at, br, cfg, open.user).toFixed(2), face: [open.face, 'out ' + note].filter(String).join(' · ') }, me);
+  }
+  return { row: tcSave_('asks', { id: a.id, status: 'Yes', answeredBy: me.u }, me), time: t };
+}
+
+/* ---- Who may clock in right now: on the schedule, or a special schedule set by an admin ---- */
+function tcCanIn_(cfg, u) {
+  const now = Date.now(), d = new Date(), z = function (n) { return (n < 10 ? '0' : '') + n; }, hm = z(d.getHours()) + ':' + z(d.getMinutes());
+  const shift = tcRows_('shifts').some(function (s) { return s.user === u && s.status !== 'Draft' && now >= tcStamp2ms_(s.start) - 60 * 60000 && now <= tcStamp2ms_(s.end); });
+  if (shift) return 'shift';
+  if (cfg.flex[u]) return 'flex';
+  if (cfg.schedOnly) throw new Error('You’re not on the schedule right now. Ask an admin to add your shift or set a special schedule for you.');
+  return 'any';
+}
+
+/* ---- Phone alerts for admins through the free ntfy app. Each admin gets a private, random channel name. ---- */
+function tcPushKey_(u) { return 'NTFY_' + Utilities.base64EncodeWebSafe(Utilities.newBlob(String(u)).getBytes()).slice(0, 80); }
+function tcPushAny_() { const all = PropertiesService.getScriptProperties().getProperties(); return Object.keys(all).some(function (k) { return k.indexOf('NTFY_') === 0; }); }
+function tcPushSend_(topic, title, text) {
+  try { UrlFetchApp.fetch('https://ntfy.sh/', { method: 'post', contentType: 'application/json', muteHttpExceptions: true, payload: JSON.stringify({ topic: topic, title: String(title).slice(0, 200), message: String(text || ' ').slice(0, 1000), priority: 5, tags: ['alarm_clock'] }) }); } catch (e) { console.log('Phone alert failed: ' + e.message); }
+}
+function tcPushAdmins_(title, text) {
+  const props = PropertiesService.getScriptProperties();
+  const all = props.getProperties(), users = readUsers_(), demoted = {};
+  users.forEach(function (u) { if (!isAdm_(u)) demoted[tcPushKey_(u.u)] = 1; });
+  Object.keys(all).forEach(function (k) { if (k.indexOf('NTFY_') === 0 && !demoted[k]) tcPushSend_(all[k], title, text); });
+}
+function tcPush_(p, me) {
+  const props = PropertiesService.getScriptProperties(), k = tcPushKey_(me.u);
+  if (p.off) { props.deleteProperty(k); return { topic: '' }; }
+  let t = props.getProperty(k);
+  if (p.on && !t) { t = 'ds-' + Utilities.getUuid().replace(/-/g, '').slice(0, 24); props.setProperty(k, t); const A = tcCfg_().alerts; if (A.late || A.brk || A.missed) tcEnsureWatch_(); }
+  if (p.test && t) tcPushSend_(t, 'Too Clean Dealership Detail alerts are on', 'You’ll get a buzz when someone is late or asks you to OK their clock in.');
+  return { topic: t || '' };
+}
+
+function tcAskPhoto_(p) {
+  const a = tcRows_('asks').filter(function (x) { return x.id === p.id; })[0]; if (!a || !a.photo) throw new Error('No picture with that request.');
+  const f = DriveApp.getFileById(a.photo); return { b64: Utilities.base64Encode(f.getBlob().getBytes()), mime: f.getMimeType() };
+}
+// Time-off notice: how many days ahead people must ask. One number for everyone, or a different number per person.
+function tcNoticeDays_(cfg, user) { const u = cfg.offNoticeU || {}; return u[user] !== undefined ? u[user] : (+cfg.offNotice || 0); }
+function tcNoticeCheck_(cfg, user, start) {
+  const n = tcNoticeDays_(cfg, user); if (!n) return;
+  const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() + n);
+  const first = Utilities.formatDate(d, Session.getScriptTimeZone(), 'yyyy-MM-dd');
+  if (start < first) throw new Error('Time off has to be asked for at least ' + n + ' day' + (n === 1 ? '' : 's') + ' ahead. The earliest day you can ask for now is ' + first + '. For anything sooner, talk to a manager.');
+}
+
+/* ---- Arriving at work: the phone tells the server when it's inside the clock-in area.
+   Auto clock-in (admin setting) and an alert when someone is at work, past their start time, and still not clocked in. ---- */
+function tcArriveKey_(u) { return 'ARRIVE_' + Utilities.base64EncodeWebSafe(Utilities.newBlob(String(u)).getBytes()).slice(0, 80); }
+function tcShiftNow_(u, padMin) {
+  const now = Date.now();
+  return tcRows_('shifts').filter(function (s) { return s.user === u && s.status !== 'Draft' && now >= tcStamp2ms_(s.start) - (padMin || 0) * 60000 && now <= tcStamp2ms_(s.end); })
+    .sort(function (a, b) { return tcStamp2ms_(a.start) - tcStamp2ms_(b.start); })[0] || null;
+}
+function tcArrive_(p, me) {
+  const cfg = tcCfg_(), props = PropertiesService.getScriptProperties(), key = tcArriveKey_(me.u), lkey = key.replace('ARRIVE_', 'LEFT_');
+  if (!(cfg.autoIn || cfg.arriveAlert || cfg.leaveAlert) || cfg.gps !== 'require' || !(cfg.sites || []).length || !(p.lat && p.lng)) return { inside: null };
+  if (tcNeedsOk_(cfg, me.u)) return { inside: null, needOk: true };
+  const here = { lat: +p.lat, lng: +p.lng }, near = cfg.sites.map(function (x) { return { x: x, d: tcOutside_(here, x) }; }).sort(function (a, b) { return a.d - b.d; })[0];
+  const inside = near && near.d <= Math.max(Math.min(8, (+p.acc || 0) / 2), 0);
+  const open = tcRows_('time').filter(function (r) { return r.user === me.u && r.in && !r.out; })[0];
+  if (open) {
+    props.deleteProperty(key);
+    const br = Array.isArray(open.breaks) ? open.breaks : [], onBreak = br.length && !br[br.length - 1].e;
+    // Leaving alerts use the work property when one is drawn (it can be bigger than the clock-in area).
+    let wNear = near, wIn = inside;
+    if ((cfg.workArea || []).length) { wNear = cfg.workArea.map(function (x) { return { x: x, d: tcOutside_(here, x) }; }).sort(function (a, b) { return a.d - b.d; })[0]; wIn = wNear.d <= Math.max(Math.min(8, (+p.acc || 0) / 2), 0); }
+    if (!cfg.leaveAlert || wIn || onBreak) { props.deleteProperty(lkey); return { inside: inside, working: true }; }
+    let l = null; try { l = JSON.parse(props.getProperty(lkey) || 'null'); } catch (e) {}
+    if (!l || l.shift !== open.in) { l = { ms: Date.now(), site: wNear.x.name, shift: open.in, told: 0 }; props.setProperty(lkey, JSON.stringify(l)); }
+    tcLeaveTell_(cfg, me.u, l, lkey, Math.round(wNear.d * 3.28084));
+    return { inside: false, working: true };
+  }
+  props.deleteProperty(lkey);
+  if (!inside) { props.deleteProperty(key); return { inside: false }; }
+  if (!(cfg.autoIn || cfg.arriveAlert)) return { inside: true };
+  let a = null; try { a = JSON.parse(props.getProperty(key) || 'null'); } catch (e) {}
+  if (!a || Date.now() - a.ms > 16 * 3600e3) { a = { ms: Date.now(), site: near.x.name, told: '' }; props.setProperty(key, JSON.stringify(a)); }
+  const shift = tcShiftNow_(me.u, 30), flex = !!(cfg.flex || {})[me.u];
+  if (cfg.autoIn && (shift || flex)) {
+    if (cfg.face) return { inside: true, action: 'tap', site: near.x.name };
+    const r = tcPunch_({ what: 'in', lat: p.lat, lng: p.lng, acc: p.acc }, me, true);
+    props.deleteProperty(key);
+    return { inside: true, action: 'in', site: near.x.name, at: r.row && r.row.in };
+  }
+  return { inside: true, site: near.x.name };
+}
+// Runs with the 10-minute watch: someone is inside the area, past their start time, for the admin's set minutes, and not clocked in.
+function tcArriveWatch_() {
+  const cfg = tcCfg_(); if (!cfg.arriveAlert) return;
+  const props = PropertiesService.getScriptProperties(), all = props.getProperties(), open = {};
+  tcRows_('time').forEach(function (r) { if (r.in && !r.out) open[r.user] = 1; });
+  readUsers_().forEach(function (u) {
+    const key = tcArriveKey_(u.u); if (!all[key]) return;
+    let a; try { a = JSON.parse(all[key]); } catch (e) { return; }
+    if (open[u.u] || Date.now() - a.ms > 16 * 3600e3) { props.deleteProperty(key); return; }
+    const shift = tcShiftNow_(u.u, 0); if (!shift) return;
+    const startMs = tcStamp2ms_(shift.start), from = Math.max(a.ms, startMs), mins = Math.floor((Date.now() - from) / 60000);
+    if (mins < cfg.arriveMin || a.told === shift.start) return;
+    a.told = shift.start; props.setProperty(key, JSON.stringify(a));
+    const title = u.u + ' is at work but hasn’t clocked in', text = u.u + ' has been at ' + a.site + ' for ' + mins + ' min since their ' + shift.start.slice(11) + ' start time and still hasn’t clocked in.';
+    tcPushAdmins_(title, text);
+    const A = cfg.alerts; if (A.email) try { MailApp.sendEmail({ to: A.email, subject: title, body: text, name: 'Too Clean Dealership Detail' }); } catch (e) {}
+  });
+}
+
+// Left the work area while clocked in and not on a break or lunch, for longer than the admin's set minutes.
+function tcLeaveTell_(cfg, user, l, lkey, ft) {
+  const mins = Math.floor((Date.now() - l.ms) / 60000);
+  if (l.told || mins < cfg.leaveMin) return;
+  l.told = 1; PropertiesService.getScriptProperties().setProperty(lkey, JSON.stringify(l));
+  const title = user + ' left the work area', text = user + ' has been outside ' + l.site + (ft ? ' (about ' + ft.toLocaleString() + ' ft away)' : '') + ' for ' + mins + ' min while clocked in, not on a break or lunch.';
+  tcPushAdmins_(title, text);
+  const A = cfg.alerts || {}; if (A.email) try { MailApp.sendEmail({ to: A.email, subject: title, body: text, name: 'Too Clean Dealership Detail' }); } catch (e) {}
+}
+function tcLeaveWatch_() {
+  const cfg = tcCfg_(); if (!cfg.leaveAlert) return;
+  const props = PropertiesService.getScriptProperties(), all = props.getProperties(), open = {};
+  tcRows_('time').forEach(function (r) { if (r.in && !r.out) open[r.user] = r; });
+  readUsers_().forEach(function (u) {
+    const lkey = tcArriveKey_(u.u).replace('ARRIVE_', 'LEFT_'); if (!all[lkey]) return;
+    let l; try { l = JSON.parse(all[lkey]); } catch (e) { return; }
+    const r = open[u.u], br = r && Array.isArray(r.breaks) ? r.breaks : [];
+    if (!r || r.in !== l.shift || (br.length && !br[br.length - 1].e)) { props.deleteProperty(lkey); return; }
+    tcLeaveTell_(cfg, u.u, l, lkey, 0);
+  });
+}
+// The worker agrees once that the app checks their location while they're working (never off the clock). It stays for as long as they work here.
+function tcLocOk_(p, me) { const k = tcArriveKey_(me.u).replace('ARRIVE_', 'LOCOK_'), pr = PropertiesService.getScriptProperties(); if (p.ok) pr.setProperty(k, JSON.stringify({ at: Date.now(), leave: !!tcCfg_().leaveAlert })); return tcLocState_(me.u); }
+// What the worker has agreed to: location checks at all, and (separately) the "left the work area" alert.
+function tcLocState_(u) { const v = PropertiesService.getScriptProperties().getProperty(tcArriveKey_(u).replace('ARRIVE_', 'LOCOK_')); let j = null; try { j = JSON.parse(v); } catch (e) {} return { ok: !!v, leave: !!(j && j.leave) }; }
+function tcNeedsOk_(cfg, u) { if (!(cfg.gps === 'require' && (cfg.sites || []).length && (cfg.autoIn || cfg.arriveAlert || cfg.leaveAlert))) return false; const st = tcLocState_(u); return !st.ok || (cfg.leaveAlert && !st.leave); }
+
+/* ---- Tasks: an admin gives a person jobs from their user page; they show on that person's time clock page. ---- */
+function tcTodoSave_(p, me) {
+  const r = p.rec || {};
+  if (r.id && r.remove) { tcDel_('todos', String(r.id)); return { removed: r.id }; }
+  const text = String(r.text || '').replace(/[<>]/g, '').trim().slice(0, 300);
+  if (!r.user || !findUser_(readUsers_(), r.user)) throw new Error('Pick who it’s for.');
+  if (!text) throw new Error('Type what they should do.');
+  const due = /^\d{4}-\d{2}-\d{2}$/.test(String(r.due || '')) ? String(r.due) : '';
+  return { row: tcSave_('todos', { user: String(r.user), text: text, due: due, status: 'Open', from: me.u, doneAt: '' }, me) };
+}
+function tcTodoDone_(p, me) {
+  const t = tcRows_('todos').filter(function (x) { return x.id === p.id; })[0];
+  if (!t) throw new Error('That task is gone.');
+  if (t.user !== me.u && !isAdm_(me)) throw new Error('This task is for someone else.');
+  const undo = !!p.undo, row = tcSave_('todos', { id: t.id, status: undo ? 'Open' : 'Done', doneAt: undo ? '' : tcNow_() }, me);
+  if (!undo) try { tcPushAdmins_(me.u + ' finished a task', t.text); } catch (e) {}
+  return { row: row };
+}
+
+/* ---- Fix my punch: a worker asks, an admin OKs, and the timesheet is fixed with a record of the change ---- */
+function tcFix_(p, me) {
+  const kind = ['out', 'in', 'other'].indexOf(p.kind) >= 0 ? p.kind : 'other', re = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/;
+  const inAt = String(p.inAt || '').replace('T', ' ').slice(0, 16), outAt = String(p.outAt || '').replace('T', ' ').slice(0, 16), note = String(p.note || '').replace(/[<>]/g, '').trim().slice(0, 300);
+  let timeId = '';
+  if (kind === 'out') { if (!re.test(outAt)) throw new Error('Pick the time you left.'); const r = tcRows_('time').filter(function (x) { return x.user === me.u && x.in && !x.out; })[0] || tcRows_('time').filter(function (x) { return x.user === me.u; }).slice(-1)[0]; if (!r) throw new Error('There’s no shift to fix.'); if (tcStamp2ms_(outAt) <= tcStamp2ms_(r.in)) throw new Error('That’s before you clocked in (' + r.in + ').'); timeId = r.id; }
+  if (kind === 'in') { if (!re.test(inAt) || !re.test(outAt) || tcStamp2ms_(outAt) <= tcStamp2ms_(inAt)) throw new Error('Pick when you started and when you left.'); }
+  if (kind === 'other' && !note) throw new Error('Say what needs fixing.');
+  const row = tcSave_('fixes', { user: me.u, kind: kind, inAt: inAt, outAt: outAt, note: note, status: 'Asked', answeredBy: '', timeId: timeId }, me);
+  try { tcPushAdmins_(me.u + ' asked to fix a punch', kind === 'out' ? 'Forgot to clock out. Left at ' + outAt + '.' : kind === 'in' ? 'Forgot to clock in. Worked ' + inAt + ' to ' + outAt.slice(11) + '.' : note); } catch (e) {}
+  return { row: row };
+}
+function tcFixAnswer_(p, me) {
+  const f = tcRows_('fixes').filter(function (x) { return x.id === p.id; })[0]; if (!f) throw new Error('That request is gone.');
+  if (f.status !== 'Asked') throw new Error('Already answered.');
+  if (p.yes) {
+    const cfg = tcCfg_(), why = 'Fixed by request' + (f.note ? ': ' + f.note : '') + ' (OK’d by ' + me.u + ')';
+    if (f.kind === 'out') { const r = tcRows_('time').filter(function (x) { return x.id === f.timeId; })[0]; if (!r) throw new Error('That shift is gone.'); const br = (r.breaks || []).map(function (b) { return b.e ? b : { s: b.s, e: f.outAt }; }); tcSave_('time', { id: r.id, out: f.outAt, breaks: br, hours: tcHours_(r.in, f.outAt, br, cfg, r.user).toFixed(2), edits: (r.edits || []).concat([{ by: me.u, at: tcNow_(), why: why, was: { in: r.in, out: r.out } }]).slice(-30) }, me); }
+    if (f.kind === 'in') tcSave_('time', { user: f.user, in: f.inAt, out: f.outAt, breaks: [], hours: tcHours_(f.inAt, f.outAt, [], cfg, f.user).toFixed(2), edits: [{ by: me.u, at: tcNow_(), why: why, was: {} }] }, me);
+  }
+  return { row: tcSave_('fixes', { id: f.id, status: p.yes ? 'Yes' : 'No', answeredBy: me.u }, me) };
+}
+// Open shifts: anyone can take one; admins get a phone alert.
+function tcTake_(p, me) {
+  const lock = LockService.getScriptLock(); lock.waitLock(20000); let s;
+  try { s = tcRows_('shifts').filter(function (o) { return o.id === p.id; })[0]; } finally { lock.releaseLock(); }
+  if (!s || s.status === 'Draft') throw new Error('That shift isn’t open anymore.');
+  if (s.user) throw new Error('Someone already took that shift.');
+  const row = tcSave_('shifts', { id: s.id, user: me.u, note: (s.note ? s.note + ' · ' : '') + 'taken by ' + me.u }, me);
+  try { tcPushAdmins_(me.u + ' took an open shift', s.start + ' to ' + String(s.end).slice(11)); } catch (e) {}
+  return { row: row };
+}
+
+
+/* ================= Messages (team group chat + 1-on-1) and video calls ================= */
+// Admins choose who is in the team chat (everyone, or only the people they pick) and turn
+// 1-on-1 video calls and group video calls/meetings on or off. Level 1 and Level 2 can use all of it. Free.
+// Video and sound go straight from phone to phone. The server only passes the short "how to reach me" notes.
+const VOICE_MAX_ = 12, TC_CALL_MAX_ = 6, TC_RING_MS_ = 45000, TC_STALE_MS_ = 25000;
+function tcChatCfg_(o) { o = o && typeof o === 'object' ? o : {}; return { on: o.on !== false, all: o.all !== false, members: (Array.isArray(o.members) ? o.members : []).map(function (u) { return String(u).slice(0, 60); }).slice(0, 500), one: o.one !== false, group: o.group !== false }; }
+function tcInChat_(me, cc) { cc = cc || tcCfg_().chat; if (!cc.on) return false; if (isAdm_(me) || cc.all) return true; return cc.members.map(function (u) { return u.toLowerCase(); }).indexOf(String(me.u).toLowerCase()) >= 0; }
+function tcChatPeople_(cc) { return readUsers_().filter(function (u) { return tcInChat_(u, cc); }).map(function (u) { return u.u; }); }
+function tcDmKey_(a, b) { return 'dm:' + [String(a).toLowerCase(), String(b).toLowerCase()].sort().join('|'); }
+function tcRoomOk_(room, me) { if (room === 'team') return true; const m = String(room).match(/^dm:(.+)\|(.+)$/); return !!m && (m[1] === String(me.u).toLowerCase() || m[2] === String(me.u).toLowerCase()); }
+function tcChat_(p, me) {
+  const cc = tcCfg_().chat; if (!tcInChat_(me, cc)) throw new Error('Your admin hasn’t added you to Messages.');
+  const op = String(p.op || ''), mk = String(me.u).toLowerCase();
+  if (op === 'rooms') {
+    const people = tcChatPeople_(cc), last = {};
+    tcRows_('msgs').forEach(function (m) { if (tcRoomOk_(m.room, me)) last[m.room] = { id: m.id, at: m.updated, by: m.by, text: String(m.text || '').slice(0, 80) }; });
+    const dms = Object.keys(last).filter(function (k) { return k !== 'team'; }).map(function (k) { const two = k.slice(3).split('|'), other = two[0] === mk ? two[1] : two[0]; const u = people.filter(function (x) { return x.toLowerCase() === other; })[0] || other; return { room: k, with: u, last: last[k] }; });
+    return { team: last.team || null, dms: dms, people: people.filter(function (u) { return u.toLowerCase() !== mk; }), calls: { one: cc.one, group: cc.group } };
+  }
+  if (op === 'dm') { const other = String(p.with || ''); if (tcChatPeople_(cc).indexOf(other) < 0) throw new Error('That person isn’t in Messages.'); return { room: tcDmKey_(me.u, other) }; }
+  const room = String(p.room || ''); if (!tcRoomOk_(room, me)) throw new Error('You’re not in that chat.');
+  if (op === 'read') return { msgs: tcRows_('msgs').filter(function (m) { return m.room === room; }).slice(-150).map(function (m) { return { id: m.id, at: m.updated, by: m.by, text: m.text }; }) };
+  if (op === 'send') {
+    const text = String(p.text || '').trim().slice(0, 2000); if (!text) throw new Error('Type a message.');
+    const m = tcSave_('msgs', { room: room, text: text }, me);
+    // a phone alert for the other person in a 1-on-1 (if they turned on alerts)
+    if (room !== 'team') { try { const two = room.slice(3).split('|'), other = two[0] === mk ? two[1] : two[0]; const u = readUsers_().filter(function (x) { return x.u.toLowerCase() === other; })[0]; const t = u && PropertiesService.getScriptProperties().getProperty(tcPushKey_(u.u)); if (t) tcPushSend_(t, '💬 ' + me.u, text.slice(0, 200)); } catch (e) {} }
+    return { msg: { id: m.id, at: m.updated, by: m.by, text: m.text } };
+  }
+  throw new Error('Unknown request.');
+}
+
+function tcCallKey_(u) { return String(u || '').toLowerCase(); }
+function tcCallGet_(id) { const s = CacheService.getScriptCache().get('call_' + id); return s ? JSON.parse(s) : null; }
+function tcCallPut_(c) { CacheService.getScriptCache().put('call_' + c.id, JSON.stringify(c), 21600); }
+function tcCallLive_(c, now) { const o = {}; Object.keys(c.ppl || {}).forEach(function (k) { if (now - c.ppl[k] < TC_STALE_MS_) o[k] = c.ppl[k]; }); return o; }
+// Push to talk: who holds the floor right now (stale after 12 s without a refresh).
+function callTalkers_(c, now) { const live = tcCallLive_(c, now), t = c.talk || {}; return Object.keys(t).filter(function (k) { return live[k] && now - t[k] < 12000; }); }
+function callOpts_(c, m) { if (!m || c.optsSet) return c; c.optsSet = true; c.voice = !!m.voice; c.ptt = !!m.ptt; c.talkMax = Math.max(1, Math.min(5, +m.talkMax || 1)); c.max = m.voice ? VOICE_MAX_ : TC_CALL_MAX_; c.talk = {}; tcCallPut_(c); return c; }
+function tcCallOut_(c, me) {
+  const now = Date.now(), live = tcCallLive_(c, now);
+  return { id: c.id, room: c.room, roomName: c.roomName, by: c.by, group: c.group, at: c.at, ended: !!c.ended, endWhy: c.endWhy || '', max: c.max || TC_CALL_MAX_, voice: !!c.voice, ptt: !!c.ptt, talkMax: c.talkMax || 1, talkers: callTalkers_(c, now).map(function (k) { return c.names[k] || k; }), meTalk: callTalkers_(c, now).indexOf(tcCallKey_(me.u)) >= 0,
+    ppl: Object.keys(live).filter(function (k) { return k !== tcCallKey_(me.u); }).map(function (k) { return { u: c.names[k] || k, k: k, since: c.joined[k] || 0 }; }), meIn: !!live[tcCallKey_(me.u)] };
+}
+function tcCallLock_(fn) { const l = LockService.getScriptLock(); l.waitLock(8000); try { return fn(); } finally { l.releaseLock(); } }
+function tcCallEnd_(c, why) { if (c.ended) return; c.ended = true; c.endWhy = why || 'ended';
+  if (c.talkAt && c.room && !c.noted) { c.noted = true; try { tcSave_('msgs', { room: c.room, text: '📹 ' + (c.group ? 'Group video call' : 'Video call') + ' · ' + Math.max(1, Math.round((Date.now() - c.talkAt) / 60000)) + ' min' }, { u: c.by, role: 'standard' }); } catch (e) {} } }
+function tcCallNew_(id, room, roomName, group, members, me) {
+  const cache = CacheService.getScriptCache(), now = Date.now(), mk = tcCallKey_(me.u), names = {};
+  members.forEach(function (u) { names[tcCallKey_(u)] = u; }); names[mk] = me.u;
+  const c = { id: id, room: room, roomName: roomName, by: me.u, group: group, at: now, names: names, ppl: {}, joined: {}, declined: [] };
+  c.ppl[mk] = now; c.joined[mk] = now; tcCallPut_(c);
+  const props = PropertiesService.getScriptProperties();
+  Object.keys(names).forEach(function (k) { if (k === mk) return; cache.put('ring_' + k, id, 120);
+    try { const t = props.getProperty(tcPushKey_(names[k])); if (t) tcPushSend_(t, '📹 ' + me.u + (group ? ' started a group video call' : ' is video calling'), 'Open Too Clean to ' + (group ? 'join.' : 'answer.')); } catch (e) {} });
+  return c;
+}
+function tcMeetList_() { let L = []; try { L = JSON.parse(PropertiesService.getScriptProperties().getProperty('TC_MEETINGS') || '[]'); } catch (e) {} const now = Date.now(); return L.filter(function (m) { return m.at + m.mins * 60000 > now; }).sort(function (a, b) { return a.at - b.at; }); }
+function tcMeetPut_(L) { PropertiesService.getScriptProperties().setProperty('TC_MEETINGS', JSON.stringify(L.slice(0, 30))); }
+function tcCall_(p, me) {
+  const cc = tcCfg_().chat, op = String(p.op || ''), mk = tcCallKey_(me.u), cache = CacheService.getScriptCache(), now = Date.now();
+  if (op === 'meets') return { meets: tcMeetList_().filter(function (m) { return isAdm_(me) || (m.who || []).indexOf(me.u) >= 0; }) };
+  if (op === 'meetSave') {
+    if (!isAdm_(me)) throw new Error('Only admins can set up meetings.'); if (!cc.group) throw new Error('Group video meetings are turned off in Settings.');
+    const at = +p.at, mins = Math.max(5, Math.min(240, +p.mins || 30)), title = String(p.title || '').replace(/[<>]/g, '').trim().slice(0, 80) || 'Team meeting';
+    if (!(at > now - 60000) || at > now + 90 * 86400000) throw new Error('Pick a time that hasn’t passed yet.');
+    const all = readUsers_().map(function (u) { return u.u; }); let who = (Array.isArray(p.who) ? p.who : []).map(String).filter(function (u) { return all.indexOf(u) >= 0; });
+    if (who.indexOf(me.u) < 0) who.unshift(me.u); if (who.length < 2) throw new Error('Pick who’s in the meeting.'); const vmax = p.voice ? VOICE_MAX_ : TC_CALL_MAX_; if (who.length > vmax) throw new Error('A ' + (p.voice ? 'voice' : 'video') + ' meeting can have up to ' + vmax + ' people, counting you.');
+    const m = { id: Utilities.getUuid().replace(/-/g, '').slice(0, 12), title: title, at: at, mins: mins, by: me.u, who: who, voice: !!p.voice, ptt: !!p.ptt, talkMax: Math.max(1, Math.min(5, +p.talkMax || 1)) }; const L = tcMeetList_(); L.push(m); tcMeetPut_(L);
+    const when = Utilities.formatDate(new Date(at), Session.getScriptTimeZone(), 'EEE MMM d, h:mm a'), props = PropertiesService.getScriptProperties();
+    who.forEach(function (u) { if (u === me.u) return; try { const t = props.getProperty(tcPushKey_(u)); if (t) tcPushSend_(t, (m.voice ? '🎙️ Voice meeting: ' : '📹 Group meeting: ') + title, when + '. Join from your time clock.'); } catch (e) {} });
+    return { meets: tcMeetList_() };
+  }
+  if (op === 'meetDel') { if (!isAdm_(me)) throw new Error('Only admins can cancel meetings.'); const L = tcMeetList_().filter(function (m) { return m.id !== String(p.mid || ''); }); tcMeetPut_(L); return { meets: L }; }
+  if (op === 'meetJoin') {
+    const m = tcMeetList_().filter(function (x) { return x.id === String(p.mid || ''); })[0]; if (!m) throw new Error('That meeting is over or was cancelled.');
+    if ((m.who || []).indexOf(me.u) < 0) throw new Error('You’re not in that meeting.'); if (now < m.at - 10 * 60000) throw new Error('You can join 10 minutes before it starts.');
+    return tcCallLock_(function () { let c = tcCallGet_('mt' + m.id); if (!c || c.ended) c = tcCallNew_('mt' + m.id, '', m.title, true, m.who, me); callOpts_(c, m); return { call: tcCallOut_(c, me) }; });
+  }
+  if (op === 'ring') {
+    const id = cache.get('ring_' + mk); if (!id) return { call: null }; const c = tcCallGet_(id);
+    if (!c || c.ended || now - c.at > TC_RING_MS_ || c.declined.indexOf(mk) >= 0 || tcCallLive_(c, now)[mk]) return { call: null };
+    return { call: tcCallOut_(c, me) };
+  }
+  if (op === 'start') {
+    if (!tcInChat_(me, cc)) throw new Error('Your admin hasn’t added you to Messages.');
+    const room = String(p.room || ''); if (!tcRoomOk_(room, me)) throw new Error('You’re not in that chat.');
+    const group = room === 'team';
+    if (group ? !cc.group : !cc.one) throw new Error((group ? 'Group' : '1-on-1') + ' video calls are turned off by your admin.');
+    let members; if (group) members = tcChatPeople_(cc); else { const two = room.slice(3).split('|'); members = readUsers_().filter(function (u) { return two.indexOf(u.u.toLowerCase()) >= 0; }).map(function (u) { return u.u; }); }
+    return { call: tcCallOut_(tcCallNew_(Utilities.getUuid().replace(/-/g, '').slice(0, 16), room, group ? 'Team chat' : '', group, members, me), me) };
+  }
+  const id = String(p.id || '').replace(/[^a-z0-9]/gi, '').slice(0, 32);
+  return tcCallLock_(function () {
+    const c = tcCallGet_(id); if (!c) throw new Error('That call has ended.'); if (!c.names[mk]) throw new Error('You’re not in that call.');
+    if (op === 'join') {
+      if (c.ended) throw new Error('That call has ended.');
+      const live = tcCallLive_(c, now); if (!live[mk] && Object.keys(live).length >= (c.max || TC_CALL_MAX_)) throw new Error('This call is full (' + (c.max || TC_CALL_MAX_) + ' people max).');
+      const peers = Object.keys(live).filter(function (k) { return k !== mk; }); c.ppl[mk] = now; c.joined[mk] = now; if (peers.length && !c.talkAt) c.talkAt = now;
+      cache.remove('ring_' + mk); tcCallPut_(c); return { call: tcCallOut_(c, me), offerTo: peers.map(function (k) { return c.names[k]; }) };
+    }
+    if (op === 'decline') { if (c.declined.indexOf(mk) < 0) c.declined.push(mk); cache.remove('ring_' + mk); if (!c.group) tcCallEnd_(c, 'declined'); tcCallPut_(c); return { ok: true }; }
+    if (op === 'leave') {
+      delete c.ppl[mk]; cache.remove('cmb_' + c.id + '_' + mk); const left = Object.keys(tcCallLive_(c, now));
+      if (!c.group || left.length === 0) { tcCallEnd_(c, c.talkAt ? 'ended' : 'cancelled'); Object.keys(c.names).forEach(function (k) { if (cache.get('ring_' + k) === c.id) cache.remove('ring_' + k); }); }
+      tcCallPut_(c); return { ok: true };
+    }
+    if (op === 'send') {
+      const to = tcCallKey_(p.to), kind = String(p.kind || ''), sdp = String(p.sdp || '');
+      if (!c.names[to] || ['offer', 'answer'].indexOf(kind) < 0 || !sdp || sdp.length > 60000) throw new Error('Bad call message.');
+      const key = 'cmb_' + c.id + '_' + to; let box = []; try { box = JSON.parse(cache.get(key) || '[]'); } catch (e) {}
+      box = box.filter(function (m) { return !(m.f === mk && m.kind === kind); }).concat([{ f: mk, from: me.u, kind: kind, sdp: sdp }]).slice(-12); cache.put(key, JSON.stringify(box), 600); return { ok: true };
+    }
+    if (op === 'talk') {
+      if (!c.ptt) return { got: true, call: tcCallOut_(c, me) };
+      c.talk = c.talk || {}; const tl = callTalkers_(c, now);
+      if (p.on) { if (tl.indexOf(mk) < 0 && tl.length >= (c.talkMax || 1)) return { got: false, call: tcCallOut_(c, me) }; c.talk[mk] = now; } else delete c.talk[mk];
+      tcCallPut_(c); return { got: true, call: tcCallOut_(c, me) };
+    }
+    if (op === 'poll') {
+      if (!c.ended) { c.ppl[mk] = now; if (c.talk && c.talk[mk]) c.talk[mk] = now; const n = Object.keys(tcCallLive_(c, now)).length;
+        if (!c.group && !c.talkAt && n >= 2) c.talkAt = now; if (!c.group && c.talkAt && n < 2) tcCallEnd_(c, 'ended'); if (!c.talkAt && now - c.at > TC_RING_MS_ + 15000) tcCallEnd_(c, 'noanswer'); tcCallPut_(c); }
+      const key = 'cmb_' + c.id + '_' + mk; let box = []; try { box = JSON.parse(cache.get(key) || '[]'); } catch (e) {} if (box.length) cache.remove(key);
+      return { call: tcCallOut_(c, me), msgs: box.map(function (m) { return { from: m.from, kind: m.kind, sdp: m.sdp }; }) };
+    }
+    throw new Error('Unknown request.');
+  });
+}
+
+
+/* ---------- App QR code for new employees ----------
+   One QR code that never changes: it opens this script's "?get=app" page, which sends Android phones
+   to the app download and iPhones (and computers) to the website. Admins change both links in Settings. */
+function appLinks_() {
+  let o = {}; try { o = JSON.parse(PropertiesService.getScriptProperties().getProperty('APP_LINKS') || '{}'); } catch (e) {}
+  return { android: String(o.android || ''), web: String(o.web || ''), l1: !!o.l1, l2: !!o.l2 };
+}
+function appQrOk_(me) {
+  if (!me) return false; if (isAdm_(me)) return true;
+  const a = appLinks_(); return me.role === 'editor' ? a.l2 : me.role === 'standard' ? a.l1 : false;
+}
+/* The app itself lives with the server: the newest .apk in the "Too Clean app" folder inside this server's
+   Doc Search folder. A new upload named TooClean-Company….apk anywhere in this Drive, or any .apk put in
+   Doc Search → Updates, is copied in there
+   (the original stays put), older copies in that folder go to the Drive trash, and the newest is shared by link so phones can download it.
+   Giving the server to someone else moves this folder with it. */
+function appUpdates_() { const it = folder_().getFoldersByName('Updates'); return it.hasNext() ? it.next() : folder_().createFolder('Updates'); }
+function appFolder_() { const it = folder_().getFoldersByName('Too Clean app'); return it.hasNext() ? it.next() : folder_().createFolder('Too Clean app'); }
+function appApk_() {
+  const cache = CacheService.getScriptCache(), hit = cache.get('APP_APK');
+  if (hit) return JSON.parse(hit);
+  const dir = appFolder_(), dirId = dir.getId();
+  try { // a new TooClean-Company….apk elsewhere in this Drive gets copied in (the original stays where it is)
+    const props = PropertiesService.getScriptProperties(); let done = []; try { done = JSON.parse(props.getProperty('APP_COPIED') || '[]'); } catch (e) {}
+    const fresh = [], add = function (f) { if (/\.apk$/i.test(f.getName()) && !f.isTrashed() && done.indexOf(f.getId()) < 0 && !fresh.some(function (x) { return x.getId() === f.getId(); })) fresh.push(f); };
+    const found = DriveApp.searchFiles("title contains 'TooClean-Company' and trashed = false"); while (found.hasNext()) add(found.next());
+    const upd = appUpdates_().getFiles(); while (upd.hasNext()) add(upd.next()); // anything dropped in Doc Search → Updates
+    fresh.sort(function (x, y) { return x.getDateCreated() - y.getDateCreated(); }); // oldest first, so the newest copy ends up newest
+    fresh.forEach(function (f) { let inDir = false; const ps = f.getParents(); while (ps.hasNext()) if (ps.next().getId() === dirId) inDir = true;
+      if (!inDir) { try { f.makeCopy(f.getName(), dir); } catch (e) {} } done.push(f.getId()); });
+    props.setProperty('APP_COPIED', JSON.stringify(done.slice(-200)));
+  } catch (e) {}
+  const all = []; const it = dir.getFiles(); while (it.hasNext()) { const f = it.next(); if (!f.isTrashed() && /\.apk$/i.test(f.getName())) all.push(f); }
+  all.sort(function (x, y) { return y.getDateCreated() - x.getDateCreated(); });
+  let out = { id: '', name: '' };
+  if (all.length) {
+    const f = all[0]; out = { id: f.getId(), file: f.getName(), created: f.getDateCreated().getTime(), name: f.getName() + ' (' + Utilities.formatDate(f.getDateCreated(), Session.getScriptTimeZone(), 'MMM d, h:mm a') + ')' };
+    try { if (f.getSharingAccess() !== DriveApp.Access.ANYONE_WITH_LINK) f.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); } catch (e) {}
+    all.slice(1).forEach(function (o) { try { o.setTrashed(true); } catch (e) {} });
+  }
+  cache.put('APP_APK', JSON.stringify(out), 120);
+  return out;
+}
+// What the phone app asks when it opens: the newest app stored with the server. The version number comes from
+// the file name (TooClean-Company-v48.apk); without one, the phone compares the upload time with when it was installed.
+function appUpdate_() {
+  let a = {}; try { a = appApk_(); } catch (e) {}
+  if (!a.id) return { id: '' };
+  const m = String(a.file || '').match(/[-_ ]v(\d+)\b/i);
+  return { id: a.id, ver: m ? +m[1] : 0, created: a.created || 0, url: 'https://drive.google.com/uc?export=download&id=' + a.id };
+}
+function appOwn_(link) { try { const m = String(link || '').match(/[-\w]{25,}/); return !!m && JSON.parse(PropertiesService.getScriptProperties().getProperty('APP_COPIED') || '[]').indexOf(m[0]) >= 0; } catch (e) { return false; } }
+function appGo_() { return ScriptApp.getService().getUrl() + '?get=app'; }
+function saveAppLinks_(p) {
+  const yes = function (v) { return v === true || v === 1 || v === '1' || v === 'true'; };
+  const link = function (u, what) { u = String(u || '').trim().slice(0, 600); if (u && !/^https:\/\/\S+$/i.test(u)) throw new Error('The ' + what + ' link must start with https://'); return u; };
+  const o = { android: link(p.android, 'Android'), web: link(p.web, 'website'), l1: yes(p.l1), l2: yes(p.l2) };
+  PropertiesService.getScriptProperties().setProperty('APP_LINKS', JSON.stringify(o));
+  return o;
+}
+// A Google Drive share link becomes a direct download link, so Android phones get the file right away.
+function appDirect_(u) {
+  const m = String(u || '').match(/drive\.google\.com\/(?:file\/d\/|open\?id=|uc\?(?:[^#]*&)?id=)([\w-]{20,})/);
+  return m ? 'https://drive.google.com/uc?export=download&id=' + m[1] : u;
+}
+function appPage_() {
+  const a = appLinks_(), web = a.web || ScriptApp.getService().getUrl();
+  let apk = {}; try { apk = appApk_(); } catch (e) {}
+  // A saved link to a TooClean-Company app in this Drive uses the server's own copy, so it keeps working after a handover.
+  const own = appOwn_(a.android);
+  // The server's own copy comes first; the saved link is only used when the server has no copy.
+  const and = apk.id ? 'https://drive.google.com/uc?export=download&id=' + apk.id : a.android ? appDirect_(a.android) : '';
+  const h = function (x) { return String(x).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); };
+  const html = '<!doctype html><meta charset="utf-8"><style>body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;text-align:center;padding:28px 18px;background:#f4f6f8;color:#123}' +
+    'h2{margin:6px 0 4px}p{color:#456;max-width:360px;margin:8px auto}a.b{display:block;margin:14px auto;max-width:330px;padding:16px;border-radius:14px;color:#fff;text-decoration:none;font-weight:700;font-size:18px}' +
+    '.an{background:#0a8754}.ip{background:#1d4e89}small{color:#678}</style>' +
+    '<h2>Too Clean Dealership Detail</h2><p id="m">Tap the button to get Too Clean.</p>' +
+    (and ? '<div id="an"><a class="b an" target="_top" href="' + h(and) + '">Download the Android app</a><p><small>After it downloads, open the file and tap <b>Install</b>. The first time, Android asks you to allow installs from your browser. Tap <b>Settings</b>, turn on <b>Allow from this source</b>, then go back.</small></p></div>' : '') +
+    '<div id="ip"><a class="b ip" target="_top" href="' + h(web) + '">Open the Too Clean website</a><p><small>On an iPhone, tap the Share button, then <b>Add to Home Screen</b> so it opens like an app.</small></p></div>' +
+    '<p><small>Sign in with the username and password your manager gave you.</small></p><p><small><a href="#" id="all" style="color:#678">Different phone? Show both</a></small></p>' +
+    '<script>(function(){var A=' + JSON.stringify(and) + ',W=' + JSON.stringify(web) + ',isA=/android/i.test(navigator.userAgent)&&!!A,go=isA?A:W;' +
+    'var hide=document.getElementById(isA?"ip":"an");if(hide)hide.style.display="none";' +
+    'document.getElementById("all").onclick=function(e){e.preventDefault();if(hide)hide.style.display="";this.style.display="none";};' +
+    'try{window.top.location.href=go;}catch(e){}})();<\/script>';
+  return HtmlService.createHtmlOutput(html).setTitle('Get Too Clean')
+    .addMetaTag('viewport', 'width=device-width, initial-scale=1').setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+}
+
+
+/* ================= Moving a business to its own server =================
+   The admin sets up this same script in their own Google account. Then, from the app:
+   1. moveHello on the new server says which Google account it runs as.
+   2. moveOut on the old server shares every file the business uses with that account and hands over the settings.
+   3. moveIn on the new server copies the files into its own Drive (a few at a time) and takes the settings, users,
+      passwords (only their hashes) and sign-ins, so nobody has to sign in again.
+   4. moveDone on the old server points every phone to the new one. The old server no longer serves this business. */
+function KEY_() { if (SETTINGS.KEY && SETTINGS.KEY !== 'CHANGE-THIS-TO-A-SECRET') return SETTINGS.KEY; try { return PropertiesService.getScriptProperties().getProperty('ACCESS_KEY') || ''; } catch (e) { return ''; } }
+function claim_(p) {
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    if (KEY_()) throw new Error('This server is already set up.');
+    const key = String(p.key || ''); if (!/^[A-Za-z0-9_-]{24,80}$/.test(key)) throw new Error('Bad setup key.');
+    const u = String(p.u || '').trim(), pw = String(p.pw || '');
+    if (u) { if (!/^[\w.@-]{2,40}$/.test(u)) throw new Error('Pick a username: 2 to 40 letters or numbers.'); if (pw.length < 8) throw new Error('The password needs at least 8 characters.');
+      const sh = usersBook_().getSheetByName('Users') || usersBook_().getSheets()[0], salt = newSalt_(); sh.getRange(sh.getLastRow() + 1, 1, 1, 5).setValues([[u, SAVED_MARK, 'master', salt, hash_(salt, pw)]]); }
+    PropertiesService.getScriptProperties().setProperty('ACCESS_KEY', key);
+    return { claimed: true, email: Session.getEffectiveUser().getEmail() };
+  } finally { lock.releaseLock(); }
+}
+function moveHello_() {
+  const props = PropertiesService.getScriptProperties();
+  let users = 0; try { users = readUsers_().length; } catch (e) {}
+  return { email: Session.getEffectiveUser().getEmail(), fresh: !props.getProperty('MOVED_IN') && users <= 1, url: ScriptApp.getService().getUrl() };
+}
+function moveFiles_() {
+  const out = [], seen = {};
+  const addFile = function (f, path) { if (seen[f.getId()] || f.isTrashed()) return; seen[f.getId()] = 1; out.push({ id: f.getId(), name: f.getName(), path: path, mime: f.getMimeType() }); };
+  const walk = function (fo, path, depth) { if (seen['d' + fo.getId()] || depth > 6) return; seen['d' + fo.getId()] = 1;
+    const fs = fo.getFiles(); while (fs.hasNext()) addFile(fs.next(), path);
+    const ds = fo.getFolders(); while (ds.hasNext()) { const d = ds.next(); if (!d.isTrashed()) walk(d, path.concat([d.getName()]), depth + 1); } };
+  walk(folder_(), [], 0);
+  let docs = []; try { docs = getSettings_().docs; } catch (e) {}
+  docs.forEach(function (u) { const m = String(u).match(/\/folders\/([\w-]{10,})/), f = String(u).match(/\/d\/([\w-]{10,})/) || String(u).match(/[?&]id=([\w-]{10,})/);
+    try { if (m) { const d = DriveApp.getFolderById(m[1]); walk(d, ['Linked: ' + d.getName()], 0); out.push({ folder: m[1], path: ['Linked: ' + d.getName()] }); }
+      else if (f) addFile(DriveApp.getFileById(f[1]), ['Linked']); } catch (e) {} });
+  ['TEMPLATE_ID', 'USERS_ID', 'TC_BOOK_ID'].forEach(function (k) { const id = PropertiesService.getScriptProperties().getProperty(k); if (id) { try { addFile(DriveApp.getFileById(id), []); } catch (e) {} } });
+  return out;
+}
+function moveOut_(p) {
+  const email = String(p.email || '').trim().toLowerCase(); if (!/^[^@\s]+@[^@\s]+$/.test(email)) throw new Error('The new server didn’t say which Google account it runs as.');
+  const files = moveFiles_(), shared = [];
+  files.forEach(function (f) { if (!f.id) return; try { DriveApp.getFileById(f.id).addViewer(email); shared.push(f); } catch (e) {} });
+  const all = PropertiesService.getScriptProperties().getProperties(), props = {};
+  Object.keys(all).forEach(function (k) { if (k !== 'MOVED_TO' && k.indexOf('MOVE_') !== 0) props[k] = all[k]; });
+  return { files: shared.concat(files.filter(function (f) { return f.folder; })), props: props, from: ScriptApp.getService().getUrl() };
+}
+function moveIn_(p) {
+  const props = PropertiesService.getScriptProperties();
+  if (props.getProperty('MOVED_IN') === 'done') throw new Error('This server already has a business moved into it.');
+  let users = 0; try { users = readUsers_().length; } catch (e) {}
+  if (!props.getProperty('MOVE_MAP') && users > 1) throw new Error('This server already has people on it. Use a brand-new server for the move.');
+  const files = (Array.isArray(p.files) ? p.files : []).filter(function (f) { return f && f.id; });
+  let map = {}; try { map = JSON.parse(props.getProperty('MOVE_MAP') || '{}'); } catch (e) {}
+  const root = folder_(), dirOf = function (path) { let d = root; (path || []).forEach(function (n) { const it = d.getFoldersByName(n); d = it.hasNext() ? it.next() : d.createFolder(n); }); return d; };
+  const start = Date.now(); let done = 0;
+  for (let i = 0; i < files.length; i++) { const f = files[i]; if (map[f.id]) { done++; continue; } if (Date.now() - start > 40000) break;
+    try { map[f.id] = DriveApp.getFileById(f.id).makeCopy(f.name, dirOf(f.path)).getId(); } catch (e) { map[f.id] = 'x'; } done++; props.setProperty('MOVE_MAP', JSON.stringify(map)); }
+  if (done < files.length) return { more: true, done: done, total: files.length };
+  // folders that were linked: the copies are folders here
+  (Array.isArray(p.files) ? p.files : []).forEach(function (f) { if (f && f.folder) { try { map[f.folder] = dirOf(f.path).getId(); } catch (e) {} } });
+  const swap = function (v) { v = String(v); Object.keys(map).forEach(function (o) { if (map[o] && map[o] !== 'x') v = v.split(o).join(map[o]); }); return v; };
+  const src = p.props || {}; const keep = {};
+  Object.keys(src).forEach(function (k) { if (k === 'FOLDER_ID' || k === 'ACCESS_KEY' || k === 'MOVED_IN' || k === 'MOVED_TO') return; keep[k] = swap(src[k]); });
+  props.setProperties(keep, false);
+  // links inside the business's own books (settings, schedules) point at the copies too
+  ['USERS_ID', 'TC_BOOK_ID', 'TEMPLATE_ID'].forEach(function (k) { const id = props.getProperty(k); if (!id) return; try { const ss = SpreadsheetApp.openById(id);
+    Object.keys(map).forEach(function (o) { if (map[o] && map[o] !== 'x') ss.createTextFinder(o).matchEntireCell(false).replaceAllWith(map[o]); }); } catch (e) {} });
+  props.setProperty('MOVED_IN', 'done'); props.deleteProperty('MOVE_MAP');
+  try { ensureDailyTrigger_(); } catch (e) {}
+  return { more: false, done: done, total: files.length, missed: Object.keys(map).filter(function (k) { return map[k] === 'x'; }).length };
+}
+function moveDone_(p) {
+  const script = String(p.script || ''), key = String(p.key || '');
+  if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(script) || !key) throw new Error('That isn’t a server link.');
+  PropertiesService.getScriptProperties().setProperty('MOVED_TO', JSON.stringify({ script: script, key: key }));
+  return { moved: true };
+}
+
+// The whole move, done server to server (works from the app or from the web page on an iPhone): this server claims the
+// new one, shares its files with it, and feeds it a few at a time. Call again until it says done.
+function movePush_(p) {
+  const script = String(p.script || '').trim(); if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(script)) throw new Error('Paste the new server’s Web app URL. It ends in /exec.');
+  const props = PropertiesService.getScriptProperties(); let st = null; try { st = JSON.parse(props.getProperty('MOVE_PUSH') || 'null'); } catch (e) {}
+  const call = function (action, key, body) { const r = UrlFetchApp.fetch(script + '?action=' + action + (key ? '&key=' + encodeURIComponent(key) : ''), { method: 'post', contentType: 'text/plain', payload: JSON.stringify(body || {}), muteHttpExceptions: true, followRedirects: true });
+    let j = null; try { j = JSON.parse(r.getContentText()); } catch (e) { throw new Error('The new server didn’t answer. Check it was deployed as a Web app with access “Anyone”.'); } if (!j.ok) throw new Error('New server: ' + (j.error || 'error')); return j; };
+  if (!st || st.script !== script) {
+    const key = Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '').slice(0, 12);
+    call('claim', '', { key: key });
+    const hello = call('moveHello', key, {});
+    const out = moveOut_({ email: hello.email });
+    st = { script: script, key: key, email: hello.email }; props.setProperty('MOVE_PUSH', JSON.stringify(st));
+    try { CacheService.getScriptCache().put('MOVE_PKG', JSON.stringify(out), 21600); } catch (e) {}
+  }
+  let pkg = null; try { pkg = JSON.parse(CacheService.getScriptCache().get('MOVE_PKG') || 'null'); } catch (e) {}
+  if (!pkg) { pkg = moveOut_({ email: st.email }); try { CacheService.getScriptCache().put('MOVE_PKG', JSON.stringify(pkg), 21600); } catch (e) {} }
+  const start = Date.now(); let r = { more: true };
+  while (r.more && Date.now() - start < 240000) r = call('moveIn', st.key, { files: pkg.files, props: pkg.props });
+  if (r.more) return { more: true, done: r.done, total: r.total };
+  props.setProperty('MOVED_TO', JSON.stringify({ script: script, key: st.key })); props.deleteProperty('MOVE_PUSH');
+  return { more: false, done: r.done, total: r.total, missed: r.missed || 0, moved: { script: script, key: st.key }, email: st.email };
+}
+// A brand-new server opened on its web page (an iPhone, say): the first person makes the first admin.
+function firstAdmin_(p) {
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    if (readUsers_().length) throw new Error('This server already has an admin. Sign in.');
+    const u = String(p.u || '').trim(), pw = String(p.pw || '');
+    if (!/^[\w.@-]{2,40}$/.test(u)) throw new Error('Pick a username: 2 to 40 letters or numbers.'); if (pw.length < 8) throw new Error('The password needs at least 8 characters.');
+    const sh = usersBook_().getSheetByName('Users') || usersBook_().getSheets()[0], salt = newSalt_(); sh.getRange(sh.getLastRow() + 1, 1, 1, 5).setValues([[u, SAVED_MARK, 'master', salt, hash_(salt, pw)]]);
+    if (!KEY_()) PropertiesService.getScriptProperties().setProperty('ACCESS_KEY', Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '').slice(0, 12));
+    return { made: true };
+  } finally { lock.releaseLock(); }
+}
