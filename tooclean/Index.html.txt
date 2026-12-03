@@ -410,6 +410,7 @@ nav.tabs button.on svg{color:var(--accent)}
     <div class="row"><button class="btn" id="sScriptSave">Save and test</button></div>
     <div class="docStat" id="sScriptStat"></div>
     <div class="row"><button class="btn ghost" id="sMove">🏗️ Move everything to our own server</button></div>
+    <div class="row"><button class="btn ghost" id="sFiles">📁 My files &amp; what the app may do</button><button class="btn ghost" id="sOrigin">🔗 Original server link</button></div>
   </div>
 
   <div class="sec hide" data-sec="email">
@@ -931,10 +932,12 @@ function ownServerDlg(move){
   const lnk='<div class="row" style="gap:8px"><button class="btn ghost grow" id="owOpen">Open the steps</button><button class="btn ghost grow" id="owShare">Send the steps to my computer</button></div>';
   openDlg('<h3>'+(move?'🏗️ Move to our own server':'🏗️ Set up our own server')+'</h3><p class="sub">'+(move?'Everything on the server you use now (people, passwords, schedules, sheets, settings) gets copied into a new server in <b>your</b> Google account. Then every phone switches over by itself.':'A free server in your own Google account. Your data stays in your Google Drive.')+'</p>'+
     '<p class="sub"><b>1.</b> On a computer, follow the 5 short steps (about 5 minutes):</p>'+lnk+
+    '<div class="hmCard" style="margin:10px 0;padding:10px 12px;border:1px solid var(--line,#ddd);border-radius:12px"><b>📁 Your documents stay yours</b><p class="sub" style="margin:4px 0">Put the server in the <b>same Google Drive as your documents</b> and the app can use them (like searching your cars). They never leave your Drive. Nobody can touch them except you and this app, and the app only does what you allow.</p><button class="btn ghost" type="button" id="owInfo" style="padding:6px 12px">More info</button></div>'+
+    (move?'<label class="chk" style="display:block;margin:8px 0"><input type="checkbox" id="owPick" checked> If the new server is in the same Drive as the documents, use them where they are (don’t make copies)</label>':'')+
     (move?'':'<p class="sub" style="margin-top:12px"><b>2.</b> Make your admin sign-in:</p><label class="f">Username</label><input class="in" id="owU" autocapitalize="none" spellcheck="false"><label class="f">Password</label><input class="in" id="owP" type="password"><label class="f">Password again</label><input class="in" id="owP2" type="password">')+
     '<p class="sub" style="margin-top:12px"><b>'+(move?'2':'3')+'.</b> Paste the <b>Web app URL</b> (ends in /exec):</p><input class="in" id="owL" placeholder="https://script.google.com/macros/s/…/exec" autocapitalize="none" spellcheck="false">'+
     '<div class="sub" id="owS" style="margin-top:8px"></div><div class="err" id="owE"></div><div class="row"><button class="btn ghost grow" id="owX">‹ Back</button><button class="btn grow" id="owGo">'+(move?'Move everything':'Finish setup')+'</button></div>');
-  $('owX').onclick=closeDlg;
+  $('owX').onclick=closeDlg; $('owInfo').onclick=()=>filesInfo(()=>ownServerDlg(move));
   $('owOpen').onclick=()=>{ try{ if(NB&&NB.openUrl) NB.openUrl(OWN_GUIDE); else window.open(OWN_GUIDE,'_blank'); }catch(e){} };
   $('owShare').onclick=()=>{ const t='Too Clean server setup steps: '+OWN_GUIDE; try{ if(navigator.share){ navigator.share({text:t}); return; } }catch(e){} try{ navigator.clipboard.writeText(t); toast('Link copied. Send it to yourself.'); }catch(e){ toast(OWN_GUIDE); } };
   $('owGo').onclick=async()=>{ const E=$('owE'), S=$('owS'); E.textContent=''; const script=$('owL').value.trim();
@@ -945,13 +948,54 @@ function ownServerDlg(move){
       const key=Array.from(crypto.getRandomValues(new Uint8Array(30)),x=>'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789'[x%58]).join('');
       if(!move){ S.textContent='Setting up the new server…'; await rawCall(script,'','claim',{key,u,pw}); setConn({script,key}); store.set('session',null); closeDlg(); toast('Your server is ready. Sign in with the username you just made.'); show('login'); if($('lu')) $('lu').value=u; return; }
       let r={more:true}, n=0;
-      while(r.more){ S.textContent=n?'Copying files into the new Google Drive… '+(r.done||0)+' of '+(r.total||'?'):'Setting up the new server and getting everything ready…'; r=await api('movePush',{script},true); if(++n>40) throw new Error('The copy is taking too long. Tap again to keep going.'); }
+      while(r.more){ S.textContent=n?'Copying files into the new Google Drive… '+(r.done||0)+' of '+(r.total||'?'):'Setting up the new server and getting everything ready…'; r=await api('movePush',{script,useExisting:!$('owPick')||$('owPick').checked},true); if(++n>40) throw new Error('The copy is taking too long. Tap again to keep going.'); }
       closeDlg();
       if(GS){ openDlg('<h3>✅ Moved</h3><p class="sub">Everything is on your own server now ('+esc(r.email||'')+'). '+(r.missed?r.missed+' file(s) couldn’t be copied. ':'')+'From now on use this link (save it to your home screen):</p><p style="word-break:break-all"><b>'+esc(r.moved.script)+'</b></p><div class="row"><a class="btn grow" target="_top" href="'+esc(r.moved.script)+'">Open it</a></div>'); return; }
       setConn(r.moved);
       openDlg('<h3>✅ Moved</h3><p class="sub">Everything is on your own server now ('+esc(r.email||'')+'). '+(r.missed?r.missed+' file(s) couldn’t be copied. ':'')+'Every other phone switches by itself the next time it opens Too Clean. Nobody has to sign in again.</p><div class="row"><button class="btn grow" id="mvOk">OK</button></div>'); $('mvOk').onclick=()=>location.reload();
     }catch(e){ E.textContent=e.message; S.textContent=''; b.disabled=false; } };
 }
+
+function filesInfo(back){
+  openDlg('<h3>📁 How your files stay yours</h3>'+
+    '<p class="sub"><b>Your server lives in your Google account.</b> It’s a small program in your own Google Drive. Too Clean’s maker doesn’t run it and can’t open it.</p>'+
+    '<p class="sub"><b>Your documents stay in your Drive.</b> Sheets, schedules, time clock records and pictures are saved in your Drive. Nothing is copied anywhere else, unless you turn on the link to the original server (that sends a copy of your changes there, and you can turn it off any time).</p>'+
+    '<p class="sub"><b>Only you and this app touch them.</b> The app reaches your files only through your server. People using the app only get to do what their level allows, and only the things you switch on in “What the app may do”. Anything you switch off is refused for everyone.</p>'+
+    '<p class="sub"><b>Searching your cars and stock.</b> If the server is in the same Drive as your sheets, tap “Find sheets in my Drive” and tick the ones the app should search.</p>'+
+    '<p class="sub"><b>You can always see them.</b> Open Google Drive and they’re right there. Delete the server and your files stay.</p>'+
+    '<div class="row"><button class="btn grow" id="fiOk">‹ Back</button></div>');
+  $('fiOk').onclick=()=>{ if(back) back(); else closeDlg(); };
+}
+async function filesDlg(){
+  if(!isMaster()){ toast('Only the top admin (Admin 2) can change this.'); return; }
+  let j; try{ j=await api('driveAccess',{},true); }catch(e){ toast(e.message); return; }
+  const A=j.access, L=j.list;
+  openDlg('<h3>📁 My files &amp; what the app may do</h3><p class="sub">Your files stay in your own Google Drive. The app can only do the things switched on here, for everyone.</p><button class="btn ghost" id="fdInfo" style="margin-bottom:6px">More info</button>'+
+    L.map(c=>'<label class="chk" style="display:flex;gap:10px;align-items:center;padding:7px 0;border-top:1px solid var(--line,#eee)"><input type="checkbox" data-cap="'+c[0]+'"'+(A[c[0]]?' checked':'')+' style="width:22px;height:22px"><span>'+esc(c[1])+'</span></label>').join('')+
+    '<label class="chk" style="display:flex;gap:10px;align-items:center;padding:7px 0;border-top:1px solid var(--line,#eee)"><input type="checkbox" data-cap="pickUp"'+(A.pickUp?' checked':'')+' style="width:22px;height:22px"><span>Use the sheets already in my Drive (don’t make copies)</span></label>'+
+    '<div class="row"><button class="btn ghost grow" id="fdScan">🔎 Find sheets in my Drive</button></div><div id="fdList"></div>'+
+    '<div class="err" id="fdE"></div><div class="row"><button class="btn ghost grow" id="fdX">‹ Back</button><button class="btn grow" id="fdS">Save</button></div>');
+  $('fdX').onclick=closeDlg; $('fdInfo').onclick=()=>filesInfo(filesDlg);
+  $('fdS').onclick=async()=>{ const w={}; for(const c of document.querySelectorAll('#dlg [data-cap]')) w[c.dataset.cap]=c.checked; try{ await api('driveAccessSet',{access:w},true); toast('Saved. Everyone follows these now.'); closeDlg(); }catch(e){ $('fdE').textContent=e.message; } };
+  $('fdScan').onclick=async()=>{ $('fdList').innerHTML='<p class="sub">Looking…</p>'; try{ const r=await api('driveScan',{},true), have=new Set((shared.docs||[]).map(String));
+      $('fdList').innerHTML=r.files.length?'<p class="sub">Tick the ones the app should search:</p>'+r.files.map(f=>'<label class="chk" style="display:flex;gap:10px;align-items:center;padding:5px 0"><input type="checkbox" data-doc="'+esc(f.url)+'"'+([...have].some(d=>d.includes(f.id))?' checked':'')+' style="width:20px;height:20px"><span>'+esc(f.name)+'</span></label>').join('')+'<button class="btn full" id="fdAdd">Search these</button>':'<p class="sub">No Google Sheets found in this Drive.</p>';
+      if($('fdAdd')) $('fdAdd').onclick=async()=>{ const pick=[...document.querySelectorAll('#fdList [data-doc]')], keep=(shared.docs||[]).filter(d=>!r.files.some(f=>String(d).includes(f.id))), docs=keep.concat(pick.filter(x=>x.checked).map(x=>x.dataset.doc));
+        try{ const j2=await api('saveSettings',{docs,days:shared.days,dateCol:shared.dateCol},true); setShared(j2.settings); toast('Saved. The app searches those now.'); try{ loadAll&&loadAll(); }catch(e){} }catch(e){ $('fdE').textContent=e.message; } };
+    }catch(e){ $('fdList').innerHTML=''; $('fdE').textContent=e.message; } };
+}
+async function originDlg(){
+  if(!isMaster()){ toast('Only the top admin (Admin 2) can change this.'); return; }
+  let o; try{ o=(await api('originGet',{},true)).origin; }catch(e){ toast(e.message); return; }
+  if(!o.linked){ openDlg('<h3>🔗 Original server link</h3><p class="sub">This server wasn’t moved from another one, so there’s nothing to link.</p><div class="row"><button class="btn grow" id="ogX">‹ Back</button></div>'); $('ogX').onclick=closeDlg; return; }
+  openDlg('<h3>🔗 Original server link</h3><p class="sub">While this is on: your server, the app and the web page get updates from the original server when there is one, and every change your people make is also copied to the original about a minute later, so both stay the same. If the original can’t be reached, nothing happens here and the changes wait.</p>'+
+    '<label class="chk" style="display:flex;gap:10px;align-items:center;margin:10px 0"><input type="checkbox" id="ogOn"'+(o.on?' checked':'')+' style="width:24px;height:24px"><b>Stay linked to the original server</b></label>'+
+    '<p class="sub">'+(o.last?'Last copied: '+esc(new Date(o.last).toLocaleString()):'Nothing copied yet.')+(o.waiting?' · '+o.waiting+' change(s) waiting':'')+'</p>'+
+    '<p class="sub" style="font-size:12.5px">For updates to install by themselves, turn on <b>Google Apps Script API</b> once at script.google.com/home/usersettings (same Google account as your server).</p>'+
+    '<div class="err" id="ogE"></div><div class="row"><button class="btn ghost grow" id="ogX">‹ Back</button><button class="btn grow" id="ogS">Save</button></div>');
+  $('ogX').onclick=closeDlg; $('ogS').onclick=async()=>{ try{ await api('originSet',{on:$('ogOn').checked},true); toast($('ogOn').checked?'Linked. Updates and copies are on.':'Unlinked. Nothing goes to the original now.'); closeDlg(); }catch(e){ $('ogE').textContent=e.message; } };
+}
+if($('sFiles')) $('sFiles').onclick=filesDlg;
+if($('sOrigin')) $('sOrigin').onclick=originDlg;
 if($('cOwn')) $('cOwn').onclick=()=>ownServerDlg(false);
 if($('lFirst')) $('lFirst').onclick=()=>{ openDlg('<h3>Make the first admin</h3><p class="sub">Only works on a brand-new server that has nobody on it yet. This person is the top admin (Admin 2).</p><label class="f">Username</label><input class="in" id="faU" autocapitalize="none" spellcheck="false"><label class="f">Password</label><input class="in" id="faP" type="password"><label class="f">Password again</label><input class="in" id="faP2" type="password"><div class="err" id="faE"></div><div class="row"><button class="btn ghost grow" id="faX">‹ Back</button><button class="btn grow" id="faGo">Make me the admin</button></div>');
   $('faX').onclick=closeDlg; $('faGo').onclick=async()=>{ const u=$('faU').value.trim(), pw=$('faP').value; if(pw!==$('faP2').value){ $('faE').textContent='The two passwords don’t match.'; return; }

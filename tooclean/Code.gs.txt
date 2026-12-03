@@ -22,6 +22,8 @@ const SETTINGS = {
 function doGet(e) {
   const p = e && e.parameter ? e.parameter : {};
   if (p.get === 'app') return appPage_();
+  if (p.get === 'latest') return json_(latest_());
+  try { if (!p.action) updateCheck_(); } catch (e) {}
   if (p.action) return handle_(p);
   // No action: show the Doc Search web page (same screens as the Android app).
   return HtmlService.createHtmlOutputFromFile('Index')
@@ -60,6 +62,7 @@ function webFetch(p) {
 function doPost(e) {
   let body = {};
   try { body = JSON.parse(e.postData.contents); } catch (x) {}
+  if (body && body.mirror) return json_(mirrorBatch_(body));
   return handle_(Object.assign({}, e.parameter || {}, body));
 }
 
@@ -74,12 +77,14 @@ function route_(p, internal) {
     }
     // this business moved to its own server: every phone is told where to go (and switches by itself)
     const moved = PropertiesService.getScriptProperties().getProperty('MOVED_TO');
-    if (moved && ['moveOut', 'moveUndo', 'movePush'].indexOf(String(p.action)) < 0) { const e = new Error('This business moved to its own server.'); e.code = 'moved'; e.moved = JSON.parse(moved); throw e; }
+    if (moved && !p.__mirror && ['moveOut', 'moveUndo', 'movePush'].indexOf(String(p.action)) < 0) { const e = new Error('This business moved to its own server.'); e.code = 'moved'; e.moved = JSON.parse(moved); throw e; }
     p.__web = !!internal; // the website (not the Android app)
+    driveGate_(p);
     const date = parseYmd_(p.date) || todayParts_();
     let out, me;
     switch (p.action) {
       case 'ping': {
+        try { updateCheck_(); } catch (e) {}
         usersBook_();
         ensureDailyTrigger_();
         ensureTemplate_();
@@ -90,9 +95,15 @@ function route_(p, internal) {
       case 'moveHello': out = moveHello_(); break;
       case 'moveOut': me = auth_(p, 'master'); out = moveOut_(p); break;
       case 'moveIn': out = moveIn_(p); break;
+      case 'moveLink': out = moveLink_(p); break;
       case 'moveDone': me = auth_(p, 'master'); out = moveDone_(p); break;
       case 'movePush': me = auth_(p, 'master'); out = movePush_(p); break;
       case 'firstAdmin': out = firstAdmin_(p); break;
+      case 'originGet': me = auth_(p, 'master'); out = { origin: originPub_() }; break;
+      case 'originSet': me = auth_(p, 'master'); out = { origin: originSet_(p) }; break;
+      case 'driveScan': me = auth_(p, 'master'); out = { files: driveScan_() }; break;
+      case 'driveAccess': me = auth_(p, 'master'); out = { access: driveAccess_(), list: DRIVE_CAPS_ }; break;
+      case 'driveAccessSet': me = auth_(p, 'master'); out = { access: driveAccessSet_(p) }; break;
       case 'moveUndo': me = auth_(p, 'master'); PropertiesService.getScriptProperties().deleteProperty('MOVED_TO'); out = {}; break;
       case 'logout': PropertiesService.getScriptProperties().deleteProperty('tok_' + String(p.token || '')); out = {}; break;
       case 'connectInfo': me = auth_(p, true); if (!isAdm_(me)) throw new Error('Only an admin can show the setup code.'); out = { script: ScriptApp.getService().getUrl(), key: KEY_() }; break;
@@ -104,7 +115,7 @@ function route_(p, internal) {
       case 'users': me = auth_(p, true); needSec_(me, 'users'); out = { users: readUsers_().map(pub_) }; break;
       case 'saveUser': me = auth_(p, true); needSec_(me, 'users'); out = { users: saveUser_(p, me) }; break;
       case 'deleteUser': me = auth_(p, true); needSec_(me, 'users'); out = { users: deleteUser_(p, me) }; break;
-      case 'appUpdate': me = auth_(p); out = appUpdate_(); break;
+      case 'appUpdate': me = auth_(p); out = originAppUpdate_() || appUpdate_(); break;
       case 'saveAppLinks': me = auth_(p, true); out = { appLinks: saveAppLinks_(p), appQr: appGo_() }; break;
       case 'changePassword': me = auth_(p); changePassword_(p, me); out = {}; break;
       case 'list': auth_(p, true); out = { files: listFiles_() }; break;
@@ -125,6 +136,7 @@ function route_(p, internal) {
         if (/^tc[A-Z]/.test(String(p.action || ''))) { me = auth_(p); out = tcRoute_(p, me); break; }
         throw new Error('Unknown action.');
     }
+    try { if (!p.__mirror && me && MIRROR_SKIP_.indexOf(String(p.action)) < 0) mirrorQueue_(p, me, out); } catch (e) {}
     return Object.assign({ ok: true }, out);
   } catch (err) {
     return { ok: false, error: String(err && err.message ? err.message : err), code: err && err.code ? err.code : undefined, moved: err && err.moved ? err.moved : undefined };
@@ -895,6 +907,8 @@ function writeRow_(p, mode, t, me) {
 const USERS_BOOK_NAME = 'Doc Search Users';
 const SAVED_MARK = '(saved)';
 // Starting admin (only the scrambled password is stored here). Add more admins in the app.
+// Each update to this server code raises this number. Servers linked to the original get it by themselves.
+const SERVER_VERSION_ = 2;
 const FIRST_ADMINS_ = []; // the first admin is made by the app (or the web page) when this server is set up
 const HEAD_ = ['Username', 'Password', 'Role', 'Salt (leave alone)', 'Scrambled password (leave alone)', 'Must change password'];
 
@@ -2386,7 +2400,7 @@ function moveIn_(p) {
   const root = folder_(), dirOf = function (path) { let d = root; (path || []).forEach(function (n) { const it = d.getFoldersByName(n); d = it.hasNext() ? it.next() : d.createFolder(n); }); return d; };
   const start = Date.now(); let done = 0;
   for (let i = 0; i < files.length; i++) { const f = files[i]; if (map[f.id]) { done++; continue; } if (Date.now() - start > 40000) break;
-    try { map[f.id] = DriveApp.getFileById(f.id).makeCopy(f.name, dirOf(f.path)).getId(); } catch (e) { map[f.id] = 'x'; } done++; props.setProperty('MOVE_MAP', JSON.stringify(map)); }
+    try { const src = DriveApp.getFileById(f.id); map[f.id] = p.useExisting !== false && canEditHere_(src) ? f.id : src.makeCopy(f.name, dirOf(f.path)).getId(); } catch (e) { map[f.id] = 'x'; } done++; props.setProperty('MOVE_MAP', JSON.stringify(map)); }
   if (done < files.length) return { more: true, done: done, total: files.length };
   // folders that were linked: the copies are folders here
   (Array.isArray(p.files) ? p.files : []).forEach(function (f) { if (f && f.folder) { try { map[f.folder] = dirOf(f.path).getId(); } catch (e) {} } });
@@ -2397,6 +2411,7 @@ function moveIn_(p) {
   // links inside the business's own books (settings, schedules) point at the copies too
   ['USERS_ID', 'TC_BOOK_ID', 'TEMPLATE_ID'].forEach(function (k) { const id = props.getProperty(k); if (!id) return; try { const ss = SpreadsheetApp.openById(id);
     Object.keys(map).forEach(function (o) { if (map[o] && map[o] !== 'x') ss.createTextFinder(o).matchEntireCell(false).replaceAllWith(map[o]); }); } catch (e) {} });
+  try { const back = {}; Object.keys(map).forEach(function (o) { if (map[o] && map[o] !== 'x') back[map[o]] = o; }); linkFile_(back); } catch (e) {}
   props.setProperty('MOVED_IN', 'done'); props.deleteProperty('MOVE_MAP');
   try { ensureDailyTrigger_(); } catch (e) {}
   return { more: false, done: done, total: files.length, missed: Object.keys(map).filter(function (k) { return map[k] === 'x'; }).length };
@@ -2426,8 +2441,10 @@ function movePush_(p) {
   let pkg = null; try { pkg = JSON.parse(CacheService.getScriptCache().get('MOVE_PKG') || 'null'); } catch (e) {}
   if (!pkg) { pkg = moveOut_({ email: st.email }); try { CacheService.getScriptCache().put('MOVE_PKG', JSON.stringify(pkg), 21600); } catch (e) {} }
   const start = Date.now(); let r = { more: true };
-  while (r.more && Date.now() - start < 240000) r = call('moveIn', st.key, { files: pkg.files, props: pkg.props });
+  while (r.more && Date.now() - start < 240000) r = call('moveIn', st.key, { files: pkg.files, props: pkg.props, useExisting: p.useExisting !== false && p.useExisting !== 'false' });
   if (r.more) return { more: true, done: r.done, total: r.total };
+  const secret = Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '');
+  try { call('moveLink', st.key, { script: ScriptApp.getService().getUrl(), secret: secret }); props.setProperty('MIRROR_SECRET', secret); } catch (e) {}
   props.setProperty('MOVED_TO', JSON.stringify({ script: script, key: st.key })); props.deleteProperty('MOVE_PUSH');
   return { more: false, done: r.done, total: r.total, missed: r.missed || 0, moved: { script: script, key: st.key }, email: st.email };
 }
@@ -2442,4 +2459,121 @@ function firstAdmin_(p) {
     if (!KEY_()) PropertiesService.getScriptProperties().setProperty('ACCESS_KEY', Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '').slice(0, 12));
     return { made: true };
   } finally { lock.releaseLock(); }
+}
+
+
+/* ================= Staying linked to the original server (Admin 2's switch) =================
+   After a move, the new server remembers the original. While the switch is on:
+   - every change made here is also sent to the original a minute later, so both have the same data
+     (if the original can't be reached, the changes wait and go later; nothing breaks here),
+   - this server, the web page and the app take updates from the original when there is one. */
+const MIRROR_SKIP_ = ['ping', 'login', 'logout', 'me', 'list', 'get', 'fetchDoc', 'users', 'appUpdate', 'connectInfo', 'moveHello', 'moveOut', 'moveIn', 'moveDone', 'movePush', 'moveUndo', 'moveLink', 'firstAdmin', 'claim', 'originGet', 'originSet', 'photo', 'savePrefs', 'tcCfg', 'tcList', 'tcNotify', 'tcGeocode', 'tcRates', 'tcPayReport', 'tcPhoto', 'tcFacePhoto', 'tcAskPhoto', 'tcReadFile', 'tcShifts', 'tcCall', 'tcLocOk', 'driveScan', 'driveAccess', 'driveAccessSet'];
+const LINK_FILE_ = 'Too Clean link (do not delete).json';
+function linkFile_(back) {
+  const it = folder_().getFilesByName(LINK_FILE_), f = it.hasNext() ? it.next() : null;
+  if (back === undefined) { if (!f) return {}; try { return JSON.parse(f.getBlob().getDataAsString()) || {}; } catch (e) { return {}; } }
+  const txt = JSON.stringify(back); if (f) f.setContent(txt); else folder_().createFile(LINK_FILE_, txt, 'application/json');
+}
+function origin_() { try { return JSON.parse(PropertiesService.getScriptProperties().getProperty('ORIGIN') || 'null'); } catch (e) { return null; } }
+function originPub_() { const o = origin_(); return o ? { linked: true, on: !!o.on, script: o.script, last: o.last || 0, waiting: mirrorRows_().length } : { linked: false }; }
+function moveLink_(p) {
+  const script = String(p.script || ''), secret = String(p.secret || '');
+  if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(script) || secret.length < 40) throw new Error('Bad link.');
+  PropertiesService.getScriptProperties().setProperty('ORIGIN', JSON.stringify({ script: script, secret: secret, on: true })); mirrorTrigger_(true); return { linked: true };
+}
+function originSet_(p) { const o = origin_(); if (!o) throw new Error('This server was never moved from another one.'); o.on = p.on === true || p.on === 'true' || p.on === '1'; PropertiesService.getScriptProperties().setProperty('ORIGIN', JSON.stringify(o)); mirrorTrigger_(o.on); return originPub_(); }
+function mirrorTrigger_(on) {
+  try { ScriptApp.getProjectTriggers().forEach(function (tr) { if (tr.getHandlerFunction() === 'mirrorFlush') ScriptApp.deleteTrigger(tr); });
+    if (on) ScriptApp.newTrigger('mirrorFlush').timeBased().everyMinutes(1).create(); } catch (e) {}
+}
+function mirrorSheet_() { const b = usersBook_(); return b.getSheetByName('Sync queue') || b.insertSheet('Sync queue'); }
+function mirrorRows_() { try { const sh = mirrorSheet_(), n = sh.getLastRow(); return n ? sh.getRange(1, 1, n, 2).getValues() : []; } catch (e) { return []; } }
+function mirrorQueue_(p, me, out) {
+  const o = origin_(); if (!o || !o.on) return;
+  const q = {}; Object.keys(p).forEach(function (k) { if (['token', 'key', '__web', '__mirror'].indexOf(k) < 0) q[k] = p[k]; });
+  if (p.action === 'tcChat' && !p.text) return;
+  const item = JSON.stringify({ p: q, u: me.u, rid: out && out.id ? String(out.id) : '' }); if (item.length > 45000) return;
+  const sh = mirrorSheet_(); if (sh.getLastRow() > 3000) return; sh.appendRow([Date.now(), item]);
+}
+// runs every minute while linked: sends what changed here to the original
+function mirrorFlush() {
+  const o = origin_(); if (!o || !o.on) return;
+  const lock = LockService.getScriptLock(); if (!lock.tryLock(1000)) return;
+  try {
+    const sh = mirrorSheet_(), n = Math.min(sh.getLastRow(), 200); if (!n) return;
+    const rows = sh.getRange(1, 1, n, 2).getValues(), back = linkFile_();
+    const swap = function (v) { if (typeof v === 'string') { Object.keys(back).forEach(function (k) { if (v.indexOf(k) >= 0) v = v.split(k).join(back[k]); }); return v; }
+      if (Array.isArray(v)) return v.map(swap); if (v && typeof v === 'object') { const x = {}; Object.keys(v).forEach(function (k) { x[k] = swap(v[k]); }); return x; } return v; };
+    const items = rows.map(function (r) { const it = JSON.parse(r[1]); it.p = swap(it.p); return it; });
+    let r = null; try { r = JSON.parse(UrlFetchApp.fetch(o.script, { method: 'post', contentType: 'text/plain', payload: JSON.stringify({ mirror: 1, secret: o.secret, items: items }), muteHttpExceptions: true, followRedirects: true }).getContentText()); } catch (e) { return; } // original not reachable: try again later
+    if (!r || !r.ok) return;
+    let changed = false; (r.made || []).forEach(function (m) { if (m.rid && m.oid && !back[m.rid]) { back[m.rid] = m.oid; changed = true; } }); if (changed) linkFile_(back);
+    sh.deleteRows(1, n); o.last = Date.now(); PropertiesService.getScriptProperties().setProperty('ORIGIN', JSON.stringify(o));
+  } finally { lock.releaseLock(); }
+}
+// on the original: changes sent by the business's own server, done as the same person
+function mirrorBatch_(b) {
+  const props = PropertiesService.getScriptProperties(), sec = props.getProperty('MIRROR_SECRET');
+  if (!sec || String(b.secret || '') !== sec) return { ok: false, error: 'Not linked.' };
+  const made = [], errors = [];
+  (Array.isArray(b.items) ? b.items : []).forEach(function (it) {
+    const t = Utilities.getUuid().replace(/-/g, ''); props.setProperty('tok_' + t, JSON.stringify({ u: String(it.u || ''), exp: Date.now() + 120000 }));
+    try { const p = Object.assign({}, it.p || {}, { token: t, __mirror: true }); const r = route_(p, true); if (!r.ok) errors.push(r.error); else if (it.rid && r.id) made.push({ rid: it.rid, oid: String(r.id) }); }
+    catch (e) { errors.push(String(e.message || e)); } finally { props.deleteProperty('tok_' + t); }
+  });
+  return { ok: true, made: made, errors: errors.slice(0, 20) };
+}
+// updates: the original says which server version it has; a newer one is installed here (needs the Apps Script API turned on)
+function latest_() { let app = {}; try { app = appUpdate_(); } catch (e) {} return { ok: true, v: SERVER_VERSION_, code: 'https://allmodsakakrooklyn.github.io/tooclean/Code.gs.txt', index: 'https://allmodsakakrooklyn.github.io/tooclean/Index.html.txt', app: app }; }
+function originLatest_() {
+  const o = origin_(); if (!o || !o.on) return null; const c = CacheService.getScriptCache(), hit = c.get('ORIGIN_LATEST'); if (hit) return JSON.parse(hit);
+  let j = null; try { j = JSON.parse(UrlFetchApp.fetch(o.script + '?get=latest', { muteHttpExceptions: true, followRedirects: true }).getContentText()); } catch (e) { j = null; }
+  if (!j || !j.ok) j = { ok: false }; c.put('ORIGIN_LATEST', JSON.stringify(j), 3600); return j;
+}
+function originAppUpdate_() { const j = originLatest_(); return j && j.ok && j.app && j.app.id ? j.app : null; }
+function updateCheck_() {
+  const j = originLatest_(); if (!j || !j.ok || !(+j.v > SERVER_VERSION_)) return;
+  const props = PropertiesService.getScriptProperties(); if (props.getProperty('UPDATE_TRIED') === String(j.v)) return; props.setProperty('UPDATE_TRIED', String(j.v));
+  const tok = ScriptApp.getOAuthToken(), id = ScriptApp.getScriptId(), H = { Authorization: 'Bearer ' + tok }, api = 'https://script.googleapis.com/v1/projects/' + id;
+  const code = UrlFetchApp.fetch(j.code).getContentText(), index = UrlFetchApp.fetch(j.index).getContentText();
+  const cur = JSON.parse(UrlFetchApp.fetch(api + '/content', { headers: H }).getContentText());
+  const files = (cur.files || []).map(function (f) { if (f.type === 'SERVER_JS' && f.name === 'Code') return { name: 'Code', type: 'SERVER_JS', source: code }; if (f.type === 'HTML' && f.name === 'Index') return { name: 'Index', type: 'HTML', source: index }; return f; });
+  UrlFetchApp.fetch(api + '/content', { method: 'put', contentType: 'application/json', headers: H, payload: JSON.stringify({ files: files }) });
+  const ver = JSON.parse(UrlFetchApp.fetch(api + '/versions', { method: 'post', contentType: 'application/json', headers: H, payload: JSON.stringify({ description: 'Update ' + j.v + ' from the original server' }) }).getContentText());
+  const dep = (ScriptApp.getService().getUrl().match(/\/s\/([\w-]+)\//) || [])[1];
+  if (dep) UrlFetchApp.fetch(api + '/deployments/' + dep, { method: 'put', contentType: 'application/json', headers: H, payload: JSON.stringify({ deploymentConfig: { scriptId: id, versionNumber: ver.versionNumber, manifestFileName: 'appsscript', description: 'Update ' + j.v } }) });
+}
+
+
+/* ================= Admin 2's switches for what the app may do to the files in his Drive =================
+   Everything stays in his own Google Drive. The app only touches his files through this server, and only in the ways
+   switched on here. Turned-off things are refused for everyone, from the app, the web page and any synced change. */
+const DRIVE_CAPS_ = [
+  ['read', 'Open and search the sheets and documents', ['get', 'fetchDoc', 'list']],
+  ['add', 'Add rows to today’s sheet', ['add']],
+  ['edit', 'Change rows', ['update']],
+  ['del', 'Delete rows', ['delete']],
+  ['cols', 'Change columns', ['columns']],
+  ['create', 'Make new day tabs and month documents from the template', ['today:create']],
+  ['email', 'Email sheets to the people in Settings', ['submit']],
+  ['photos', 'Save pictures and clock-in photos into Drive', ['photo', 'tcPhoto', 'tcFacePhoto', 'tcAskPhoto']],
+  ['settings', 'Change shared settings and document links', ['saveSettings', 'saveAppLinks', 'saveVisibility']],
+  ['users', 'Add, change and remove people', ['saveUser', 'deleteUser']],
+  ['schedule', 'Change schedules, time clock and pay settings', ['tcSaveCfg', 'tcShift', 'tcEdit', 'tcRates']]
+];
+function driveAccess_() { let a = {}; try { a = JSON.parse(PropertiesService.getScriptProperties().getProperty('DRIVE_ACCESS') || '{}'); } catch (e) {} const out = {}; DRIVE_CAPS_.forEach(function (c) { out[c[0]] = a[c[0]] !== false; }); out.pickUp = a.pickUp !== false; return out; }
+function driveAccessSet_(p) { const cur = driveAccess_(), w = p.access || {}; Object.keys(cur).forEach(function (k) { if (w[k] !== undefined) cur[k] = w[k] === true || w[k] === 'true'; }); PropertiesService.getScriptProperties().setProperty('DRIVE_ACCESS', JSON.stringify(cur)); return cur; }
+function driveGate_(p) {
+  const a = String(p.action || ''); if (!a || ['driveAccess', 'driveAccessSet', 'login', 'logout', 'me', 'ping'].indexOf(a) >= 0) return;
+  const acc = driveAccess_(), key = a === 'today' && (p.create === '1' || p.create === true) ? 'today:create' : a;
+  DRIVE_CAPS_.forEach(function (c) { if (c[2].indexOf(key) >= 0 && acc[c[0]] === false) throw new Error('Your admin turned this off: ' + c[1].toLowerCase() + '.'); });
+}
+function canEditHere_(f) { try { const me = Session.getEffectiveUser().getEmail(); if (f.getOwner() && f.getOwner().getEmail() === me) return true; return f.getEditors().some(function (u) { return u.getEmail() === me; }); } catch (e) { return false; } }
+
+// Sheets already in the Drive this server runs in, so Admin 2 can pick which ones the app searches (cars, stock, anything)
+function driveScan_() {
+  const skip = {}; ['USERS_ID', 'TC_BOOK_ID', 'TEMPLATE_ID'].forEach(function (k) { const v = PropertiesService.getScriptProperties().getProperty(k); if (v) skip[v] = 1; });
+  const out = [], it = DriveApp.searchFiles("mimeType = 'application/vnd.google-apps.spreadsheet' and trashed = false");
+  while (it.hasNext() && out.length < 150) { const f = it.next(); if (skip[f.getId()]) continue; out.push({ id: f.getId(), name: f.getName(), url: f.getUrl(), updated: f.getLastUpdated().getTime() }); }
+  out.sort(function (a, b) { return b.updated - a.updated; }); return out;
 }
