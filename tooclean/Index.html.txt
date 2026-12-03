@@ -117,6 +117,32 @@ nav.tabs{position:fixed;left:0;right:0;bottom:0;z-index:8;background:#fff;border
 .advBox{background:#fff;border-radius:16px;padding:14px;margin:12px 0;box-shadow:0 1px 2px rgba(6,34,46,.08),0 6px 18px rgba(6,34,46,.06)}
 .advBox .in{font-size:18px;height:54px}
 a.btn{text-decoration:none}
+/* Shop & Fleet */
+#sf{position:fixed;inset:0;z-index:30;background:var(--bg);overflow-y:auto;padding-bottom:90px}
+#sfBody{padding:12px 14px 30px;max-width:760px;margin:0 auto}
+.sfGroup{font-weight:700;font-size:15px;margin:16px 2px 8px;color:var(--ink)}
+.sfTiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:8px}
+.sfTile{background:#fff;border:1.5px solid var(--line);border-radius:14px;padding:12px 6px;font-size:13px;font-weight:600;color:var(--ink);display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center;min-height:92px}
+.sfTile i{width:34px;height:34px;display:flex;align-items:center;justify-content:center;font-style:normal;font-size:22px;color:var(--accent)}
+.sfTile svg{width:26px;height:26px}
+#sf .mSearch .in,#sf .mSearch input{width:100%;height:46px;border:1.5px solid var(--line);border-radius:12px;padding:0 14px;font-size:16px;background:#fff}
+#sf .mQuick{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}#sf .mQuick .btn{height:40px;padding:0 12px;font-size:14px}
+#sf .mChips{display:flex;gap:6px;overflow-x:auto;margin:10px 0 4px;padding-bottom:4px}
+#sf .mChips button{flex:none;border:1.5px solid var(--line);background:#fff;border-radius:999px;padding:7px 12px;font-size:13.5px;font-weight:600;color:var(--muted)}
+#sf .mChips button.on{background:var(--ink);color:#fff;border-color:var(--ink)}#sf .mChips i{font-style:normal;opacity:.7}
+.mList{display:flex;flex-direction:column;gap:8px;margin-top:8px}
+.mRow{display:flex;justify-content:space-between;align-items:center;gap:10px;text-align:left;background:#fff;border:1.5px solid var(--line);border-radius:14px;padding:12px 14px;width:100%;color:var(--ink)}
+.mRow .mL{display:flex;flex-direction:column;min-width:0}.mRow .mL b{font-size:15.5px}.mRow .mL small{color:var(--muted);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mRow .mR{display:flex;flex-direction:column;align-items:flex-end;flex:none}.mRow .mR small{color:var(--muted);font-size:12px}
+.late{color:var(--bad)!important}.mEmpty{color:var(--muted);text-align:center;padding:30px 10px}
+#sf .fab{position:fixed;right:20px;bottom:24px;width:58px;height:58px;border-radius:50%;border:0;background:var(--accent);color:#fff;font-size:30px;box-shadow:0 8px 20px rgba(0,0,0,.2)}
+.dList{margin-top:10px}.dRow{display:flex;justify-content:space-between;gap:12px;padding:9px 0;border-bottom:1px solid var(--line);font-size:14.5px}.dRow span{color:var(--muted)}.dRow b{text-align:right;white-space:pre-wrap}
+.dCards{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0}.dCard{border:1.5px solid var(--line);border-radius:12px;padding:10px 12px;background:#fff}.dCard span{display:block;color:var(--muted);font-size:12.5px}.dCard b{font-size:18px}
+.dBig{border:1.5px solid var(--line);border-radius:12px;padding:12px;margin-top:12px;background:#fff}.dBig span{display:block;color:var(--muted);font-size:13px}.dBig b{font-size:24px}
+.autoActs{display:flex;flex-direction:column;gap:6px;margin:8px 0}.autoActs .btn.full{margin-top:0;height:44px}
+.board{display:flex;gap:10px;overflow-x:auto;padding-bottom:6px}.bCol{flex:0 0 220px;background:var(--box);border-radius:12px;padding:8px}.bHead{font-weight:700;margin-bottom:6px}.bHead i{font-style:normal;color:var(--muted);font-weight:500;font-size:12px}
+.bCard{display:block;width:100%;text-align:left;background:#fff;border:1.5px solid var(--line);border-radius:10px;padding:8px;margin-bottom:6px;color:var(--ink)}.bCard small{display:block;color:var(--muted);font-size:12px}.bCard.late{border-color:var(--bad)}
+
 a.btn[aria-disabled=true]{opacity:.45;pointer-events:none}
 .recent{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
 .recent a{font-size:14px;padding:6px 10px;border-radius:99px;background:var(--box);color:var(--ink);text-decoration:none;border:1px solid var(--line)}
@@ -275,6 +301,7 @@ nav.tabs button.on svg{color:var(--accent)}
 <div id="menu" class="hide" role="menu">
   <div class="who" id="who"></div>
   <div id="mAppQr" class="hide" role="menuitem" tabindex="0" aria-label="Show for new employee"></div>
+  <button id="mShop" role="menuitem">🔧 Shop &amp; Fleet</button>
   <button id="mSettings" role="menuitem">Settings</button>
   <button id="mPass" role="menuitem">Change my password</button>
   <button id="mAddPhone" role="menuitem" class="hide">Show my setup code (add a phone)</button>
@@ -282,6 +309,15 @@ nav.tabs button.on svg{color:var(--accent)}
   <button id="mLogout" role="menuitem">Log out</button>
 </div>
 
+
+<!-- SHOP & FLEET -->
+<section id="sf" class="hide">
+  <header class="bar"><div class="barTop">
+    <button class="icon" id="sfBack" aria-label="Back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button>
+    <div class="t" id="sfT">Shop &amp; Fleet</div>
+  </div></header>
+  <div id="sfBody"></div>
+</section>
 <!-- SETTINGS (admins only) -->
 <section id="settings" class="hide">
   <header class="bar">
@@ -870,6 +906,7 @@ function paintWho(){ try{ $('mAddPhone').classList.toggle('hide',!isAdmin()); }c
   $('who').textContent='Signed in as '+me.u+' ('+ROLE_NAMES[me.role]+')';
   const admin=me.role==='admin'||me.role==='master', edit=admin||me.role==='editor';
   $('mSettings').classList.toggle('hide',!admin);
+  $('mShop').classList.toggle('hide',!me||me.role==='standard');
   if(!admin) $('settings').classList.add('hide');
   $('tabSearch').classList.toggle('hide',!admin);
   $('tabToday').classList.toggle('hide',!edit);
@@ -3432,6 +3469,320 @@ window.__test={normalizeUrl,parseTextDate,makeSetupCode,readSetupCode};
 if(!getConn().script) show('connect');
 else if(session){ if(me&&me.mustChange){ show('main'); paintWho(); firstPasswordDialog(''); } else { startSession(); refreshMe(); } }
 else show('login');
+/* ===================== Shop & Fleet: repair orders, inspections, appointments, fleet, fuel, service schedules, work orders... ===================== */
+const MODS={}, modState={}, INFO_LISTS={};
+const isAuto=()=>true, hasAddon=()=>true;
+const norm=s=>String(s==null?'':s).toLowerCase().replace(/[\s\-_.]+/g,'').trim();
+const fmtMoney=v=>v===''||v==null||isNaN(+v)?'':'$'+(+v).toFixed(2);
+const nowStamp=()=>{ const d=new Date(), p=n=>String(n).padStart(2,'0'); return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+' '+p(d.getHours())+':'+p(d.getMinutes()); };
+const fmtT=s=>{ const t=Date.parse(String(s||'').replace(' ','T')); return isNaN(t)?String(s||''):new Date(t).toLocaleString([], {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}); };
+const sfId=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
+const sfCan=()=>!!me&&me.role!=='standard';
+let sfCur=null;
+async function sfApi(t,op,extra){ const j=await api('rec',Object.assign({t,op},extra||{}),true); if(!j.ok) throw new Error(j.error||'Could not save.'); return j; }
+async function modLoad(k,force){
+  const M=MODS[k], st=modState[k]||(modState[k]={rows:null,q:'',chip:null,at:0});
+  if(!force&&st.rows&&Date.now()-st.at<30000) return st.rows;
+  try{ const j=await sfApi(M.t,'list'); st.rows=j.rows||[]; st.at=Date.now(); try{ localStorage.setItem('sf_'+k,JSON.stringify(st.rows)); }catch(e){} }
+  catch(e){ if(!st.rows){ try{ st.rows=JSON.parse(localStorage.getItem('sf_'+k)||'[]'); }catch(x){ st.rows=[]; } } toast(e.message); }
+  return st.rows;
+}
+async function sfSave(k,rec){ const M=MODS[k]; const j=await sfApi(M.t,'save',{rec}); const st=modState[k]||(modState[k]={rows:[],q:'',chip:null}); st.rows=st.rows||[]; const i=st.rows.findIndex(r=>r.id===j.row.id); if(i>=0) st.rows[i]=j.row; else st.rows.unshift(j.row); return j.row; }
+function sfOpen(){ $('sf').classList.remove('hide'); sfCur=null; sfHome(); }
+function sfClose(){ $('sf').classList.add('hide'); }
+function sfHome(){ sfCur=null; $('sfT').textContent='Shop & Fleet';
+  const tile=k=>'<button class="sfTile" data-sfo="'+k+'"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'+MODS[k].icon+'</svg></i>'+esc(MODS[k].name)+'</button>';
+  $('sfBody').innerHTML='<div class="sfGroup">🔧 Repair shop</div><div class="sfTiles">'+AUTO_SHOP.map(tile).join('')+'<button class="sfTile" data-sfx="shop"><i>📊</i>Shop report</button><button class="sfTile" data-sfx="techs"><i>🧰</i>Technician board</button></div>'+
+    '<div class="sfGroup">🚚 Fleet</div><div class="sfTiles">'+AUTO_FLEET.map(tile).join('')+'<button class="sfTile" data-sfx="fleet"><i>📊</i>Fleet report</button><button class="sfTile" data-sfx="due"><i>🔔</i>What’s due</button></div>';
+  for(const b of document.querySelectorAll('#sfBody [data-sfo]')) b.onclick=()=>openMod(b.dataset.sfo);
+  for(const b of document.querySelectorAll('#sfBody [data-sfx]')) b.onclick=()=>({shop:shopReport,techs:techBoard,fleet:fleetReport,due:fleetDue})[b.dataset.sfx]();
+}
+function openMod(k){ $('sf').classList.remove('hide'); sfCur=k; renderMod(); modLoad(k).then(()=>{ if(sfCur===k) renderMod(); }); }
+function renderMod(){
+  const k=sfCur, M=MODS[k], st=modState[k]||(modState[k]={rows:null,q:'',chip:null}); $('sfT').textContent=M.name;
+  const chips=typeof M.chips==='function'?M.chips():M.chips, ch=chips.find(c=>c[0]===st.chip)||chips[0];
+  let rows=(st.rows||[]).slice(); const q=norm(st.q); if(q) rows=rows.filter(r=>norm(JSON.stringify(r)).includes(q)); if(ch&&ch[2]) rows=rows.filter(ch[2]);
+  $('sfBody').innerHTML='<div class="mSearch"><input id="mQ" placeholder="Search '+esc(M.name.toLowerCase())+'" value="'+esc(st.q)+'"></div>'+
+    (M.quick?'<div class="mQuick">'+M.quick.map((x,i)=>'<button class="btn ghost" data-mqk="'+i+'">'+esc(x[0])+'</button>').join('')+'</div>':'')+
+    (chips.length>1?'<div class="mChips">'+chips.map(c=>{ const n=c[2]?(st.rows||[]).filter(c[2]).length:(st.rows||[]).length; return '<button class="'+(c[0]===ch[0]?'on':'')+'" data-mc="'+esc(c[0])+'">'+esc(c[1])+' <i>'+n+'</i></button>'; }).join('')+'</div>':'')+
+    '<div class="mList">'+(st.rows===null?'<p class="sub" style="padding:20px">Loading…</p>':rows.length?rows.map(r=>'<button class="mRow" data-mi="'+esc(r.id)+'"><div class="mL"><b>'+esc(M.title(r))+'</b><small>'+esc(M.sub(r))+'</small></div><div class="mR">'+M.right(r)+'</div></button>').join(''):'<div class="mEmpty">'+((st.rows||[]).length?'Nothing matches.':'Nothing here yet.'+(sfCan()?' Tap <b>+</b> to add the first one.':''))+'</div>')+'</div>'+
+    (sfCan()?'<button class="fab" id="mAdd" aria-label="Add">+</button>':'');
+  $('mQ').oninput=()=>{ st.q=$('mQ').value; const pos=$('mQ').selectionStart; renderMod(); $('mQ').focus(); $('mQ').setSelectionRange(pos,pos); };
+  for(const b of document.querySelectorAll('#sfBody [data-mc]')) b.onclick=()=>{ st.chip=b.dataset.mc; renderMod(); };
+  for(const b of document.querySelectorAll('#sfBody [data-mqk]')) b.onclick=()=>M.quick[+b.dataset.mqk][1]();
+  for(const b of document.querySelectorAll('#sfBody [data-mi]')) b.onclick=()=>modDetail(k,(st.rows||[]).find(x=>x.id===b.dataset.mi));
+  if($('mAdd')) $('mAdd').onclick=()=>modForm(k,null);
+}
+const fieldVal=(r,k)=>r?r[k]:'';
+function fieldHtml(f,val){
+  const [k,l,type,req,opts]=f, v=val==null?'':(Array.isArray(val)?val.join('\n'):String(val)), id='mf_'+k;
+  const lab='<label class="f" for="'+id+'">'+esc(l)+'</label>';
+  if(type==='area'||type==='lines') return lab+'<textarea class="in" id="'+id+'" rows="3">'+esc(v)+'</textarea>';
+  if(type==='pick') return lab+'<select class="in" id="'+id+'">'+['',...opts].map(o=>'<option'+(o===v?' selected':'')+'>'+esc(o)+'</option>').join('')+'</select>';
+  if(k==='vin') return lab+'<div class="row" style="gap:6px"><input class="in grow" id="'+id+'" value="'+esc(v)+'" maxlength="17" autocapitalize="characters" spellcheck="false"><button type="button" class="btn ghost" id="vinGo">Look up</button></div>';
+  const t=type==='number'||type==='money'?'number" inputmode="decimal" step="any':type==='date'?'date':type==='tel'?'tel':type==='email'?'email':'text';
+  return lab+'<input class="in" id="'+id+'" type="'+t+'" value="'+esc(v)+'"'+(type==='user'?' placeholder="Name"':'')+'>';
+}
+function modForm(k,row){
+  const M=MODS[k], FF=M.fields, isNew=!row||!row.id, basic=FF.filter(f=>!f[5]), adv=FF.filter(f=>f[5]);
+  openDlg('<h3>'+(isNew?'Add to '+esc(M.name):'Edit')+'</h3>'+basic.map(f=>fieldHtml(f,fieldVal(row,f[0]))).join('')+
+    (adv.length?'<details class="more"><summary>More details</summary>'+adv.map(f=>fieldHtml(f,fieldVal(row,f[0]))).join('')+'</details>':'')+
+    '<div class="err" id="mfE"></div><div class="row"><button class="btn grow" id="mfS">Save</button><button class="btn ghost" id="mfX">Cancel</button></div>');
+  $('mfX').onclick=()=>row&&row.id?modDetail(k,row):closeDlg();
+  if($('vinGo')) $('vinGo').onclick=()=>vinLookup($('mf_vin').value.trim());
+  $('mfS').onclick=()=>busy($('mfS'),'Saving…',async()=>{
+    const rec={id:row&&row.id?row.id:sfId()};
+    for(const f of FF){ const el=$('mf_'+f[0]); if(!el) continue; let v=el.value.trim(); if(f[2]==='lines') v=v.split(/\n+/).map(x=>x.trim()).filter(Boolean); rec[f[0]]=v; }
+    const need=FF.find(f=>f[3]&&!String(rec[f[0]]||'').trim()); if(need){ $('mfE').textContent='Please fill in “'+need[1]+'”.'; return; }
+    if(M.beforeSave) try{ M.beforeSave(rec,row); }catch(e){}
+    try{ const saved=await sfSave(k,rec); if(M.afterSave) try{ M.afterSave(Object.assign({},rec,saved),row); }catch(e){} closeDlg(); toast('Saved'); if(sfCur===k) renderMod(); }
+    catch(e){ $('mfE').textContent=e.message; }
+  });
+}
+function modDetail(k,r){
+  if(!r) return; const M=MODS[k], ed=sfCan();
+  const val=f=>{ const v=fieldVal(r,f[0]); return f[2]==='money'?fmtMoney(v):Array.isArray(v)?v.join(', '):v; };
+  const rows=M.fields.filter(f=>{ const v=fieldVal(r,f[0]); return v!==''&&v!=null&&!(Array.isArray(v)&&!v.length); }).map(f=>'<div class="dRow"><span>'+esc(f[1])+'</span><b>'+esc(val(f))+'</b></div>').join('');
+  const save=async patch=>{ try{ const row=await sfSave(k,Object.assign({},r,patch)); modDetail(k,row); if(sfCur===k) renderMod(); return row; }catch(e){ toast(e.message); } };
+  const A=ed&&M.acts?(M.acts(r,save)||[]):[];
+  openDlg('<h3>'+esc(M.title(r))+'</h3>'+(A.length?'<div class="autoActs">'+A.map((a,i)=>'<button class="btn ghost full" data-aa="'+i+'">'+esc(a[0])+'</button>').join('')+'</div>':'')+'<div class="dList">'+rows+'</div>'+
+    (r.updated?'<div class="sub" style="font-size:12px;margin-top:8px">Last changed '+esc(r.updated)+(r.by?' by '+esc(r.by):'')+'</div>':'')+
+    '<div class="row" style="gap:8px;margin-top:10px">'+(ed?'<button class="btn grow" id="dEdit">Edit</button>':'')+'<button class="btn ghost" id="dX">Close</button></div>'+(ed&&isAdmin()?'<button class="btn ghost full" id="dDel" style="color:var(--bad);margin-top:8px">Delete</button>':''));
+  $('dX').onclick=closeDlg; if($('dEdit')) $('dEdit').onclick=()=>modForm(k,r);
+  for(const b of document.querySelectorAll('#dlg [data-aa]')) b.onclick=()=>A[+b.dataset.aa][1]();
+  if($('dDel')) $('dDel').onclick=async()=>{ if($('dDel').dataset.sure!=='1'){ $('dDel').dataset.sure='1'; $('dDel').textContent='Tap again to delete for everyone'; return; } try{ await sfApi(M.t,'delete',{id:r.id}); const st=modState[k]; st.rows=st.rows.filter(x=>x.id!==r.id); closeDlg(); toast('Deleted'); if(sfCur===k) renderMod(); }catch(e){ toast(e.message); } };
+}
+async function vinLookup(vin){ if(!/^[A-HJ-NPR-Z0-9]{17}$/i.test(vin)){ toast('A VIN is 17 letters and numbers.'); return; }
+  try{ const r=await fetch('https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValues/'+encodeURIComponent(vin)+'?format=json'); const j=await r.json(), v=(j.Results||[])[0]||{}; const name=[v.ModelYear,v.Make,v.Model,v.Trim].filter(Boolean).join(' ');
+    if(!name){ toast('Couldn’t find that VIN.'); return; } for(const id of ['mf_vehicle']) if($(id)&&!$(id).value) $(id).value=name; if($('mf_engine')&&!$('mf_engine').value) $('mf_engine').value=[v.DisplacementL?v.DisplacementL+'L':'',v.EngineCylinders?v.EngineCylinders+' cyl':'',v.FuelTypePrimary].filter(Boolean).join(' '); toast(name); }
+  catch(e){ toast('Couldn’t reach the VIN lookup. Check the internet.'); } }
+
+/* ---- Repair shop and fleet: everything a shop system (repair orders, inspections, canned jobs, appointments, service reminders,
+   parts pricing, sublets, warranties, reviews, shop reports) and a fleet system (vehicles, fuel, meters, service schedules, issues,
+   work orders, tires, drivers, assignments, renewals, vehicle costs, cost per mile) does, as Findrova lists. ---- */
+const autoOn=()=>isAuto()||hasAddon('dealer');
+const dNow=()=>todayStr(), dPlus=n=>{ const d=new Date(Date.now()+n*864e5); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); };
+const lines=v=>Array.isArray(v)?v.filter(Boolean):String(v||'').split(/\n+/).map(x=>x.trim()).filter(Boolean);
+const num=v=>isNaN(+v)||v===''||v==null?0:+v;
+const roTotal=r=>{ const sub=num(r.labor)+num(r.parts)+num(r.sublet)+num(r.fees)-num(r.discount); return Math.round((sub+num(r.tax))*100)/100; };
+const DVI_POINTS=[['tires','Tires & tread'],['brakes','Brakes'],['fluids','Fluids'],['lights','Lights'],['wipers','Wipers'],['battery','Battery'],['belts','Belts & hoses'],['suspension','Steering & suspension'],['exhaust','Exhaust'],['leaks','Leaks'],['filters','Air & cabin filters'],['body','Body & glass']];
+const GYR=['Good','Needs attention soon','Needs repair now'];
+const dviCount=(r,lv)=>DVI_POINTS.filter(p=>r[p[0]]===lv).length;
+
+function shareText(text,phone){ if(phone){ location.href=smsLink(phone,text); return; } if(navigator.share){ navigator.share({text}).catch(()=>{}); return; } copyText(text); toast('Copied. Paste it into a text or email.'); }
+const coName=()=>{ try{ return (typeof shared!=='undefined'&&shared&&shared.company)||(getConn().company)||'Too Clean'; }catch(e){ return 'Too Clean'; } };
+const SHOP_ICON='<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.5-.5-.5-2.5z"/>';
+const TRUCK='<path d="M3 7h11v9H3zM14 10h4l3 3v3h-7"/><circle cx="7" cy="17.5" r="1.8"/><circle cx="17" cy="17.5" r="1.8"/>';
+const due30=d=>d&&d<=dPlus(30), past=d=>d&&d<dNow();
+
+/* ======== REPAIR SHOP ======== */
+MODS.ros={t:'ros',name:'Repair orders',feat:'vehicles',edit:'vehicles',icon:'<path d="M6 3h12v18H6z"/><path d="M9 7h6M9 11h6M9 15h3"/><path d="M15 15l2 2"/>',
+  fields:[['number','RO #','text',1],['customer','Customer','text',1],['phone','Customer phone','tel'],['email','Customer email','email'],['vehicle','Vehicle (year make model)','text'],['vin','VIN'],['plate','Plate'],['milesIn','Miles in','number'],
+    ['concern','What the customer says is wrong','area'],['jobs','Jobs (one per line: job – hours – parts $)','lines'],['status','Status','pick',0,['Estimate','Sent for approval','Approved','In progress','Waiting on parts','Done – ready','Picked up','Declined']],
+    ['tech','Technician','user'],['advisor','Service writer','user'],['promised','Promised by','date'],
+    ['hours','Labor hours','number'],['labor','Labor $','money'],['parts','Parts $','money'],['partsCost','Parts cost (ours)','money',0,0,1],['sublet','Sublet $','money',0,0,1],['fees','Shop supplies & fees $','money',0,0,1],['discount','Discount $','money',0,0,1],['tax','Tax $','money',0,0,1],
+    ['approval','Customer approval','pick',0,['Not sent','Waiting','Approved all','Approved some','Declined']],['approvedBy','Approved by / how (text, call, in person)','text',0,0,1],
+    ['declined','Declined work (to follow up on)','area',0,0,1],['followUp','Follow up on','date',0,0,1],['milesOut','Miles out','number',0,0,1],
+    ['paid','Paid','pick',0,['Not paid','Partly paid','Paid']],['payWith','Paid with','pick',0,['Card','Cash','Check','Financing','Fleet account','Warranty'],1],['warranty','Repair warranty','pick',0,['None','90 days / 3,000 mi','12 months / 12,000 mi','24 months / 24,000 mi','36 months / 36,000 mi'],1],['notes','Shop notes (not on invoice)','area',0,0,1]],
+  title:r=>(r.number?'#'+r.number+' · ':'')+(r.customer||'(no customer)'), sub:r=>[r.vehicle,r.status,r.tech].filter(Boolean).join(' · '),
+  right:r=>'<b>'+fmtMoney(roTotal(r))+'</b><small class="'+(r.promised&&past(r.promised)&&!/Done|Picked/.test(r.status||'')?'late':'')+'">'+esc(r.paid==='Paid'?'paid':r.promised?'due '+r.promised:'')+'</small>',
+  chips:()=>[['open','Open',r=>!/Picked up|Declined/.test(r.status||'')],['est','Estimates',r=>/Estimate|Sent for approval/.test(r.status||'')],['work','In the shop',r=>/Approved|In progress|Waiting on parts/.test(r.status||'')],['ready','Ready',r=>r.status==='Done – ready'],['mine','My jobs',r=>r.tech===me.u],['unpaid','Not paid',r=>/Done|Picked/.test(r.status||'')&&r.paid!=='Paid'],['fu','Declined work to follow up',r=>r.declined&&(!r.followUp||r.followUp<=dNow())],['all','All']],
+  match:(r,c)=>[r.number,r.vin,r.plate].some(x=>norm(x)===norm(c)),
+  beforeSave:(rec,row)=>{ if(!rec.number&&!(row&&row.number)) rec.number=String(1000+((modState.ros&&modState.ros.rows)||[]).length+1); if(rec.warranty&&rec.warranty!=='None'&&rec.status==='Picked up'&&!(row&&row.warrantyStart)) rec.warrantyStart=dNow(); rec.total=roTotal(rec); },
+  quick:[['📊 Report',()=>shopReport()],['🧰 Techs',()=>techBoard()],['💲 Price a part',()=>matrixCalc()]],
+  acts:(r,save)=>{ const t=roTotal(r);
+    return [['📲 Send estimate for approval',()=>{ const L=lines(r.jobs); shareText(coName()+': estimate for your '+(r.vehicle||'vehicle')+(r.number?' (RO #'+r.number+')':'')+'\n'+(L.length?L.map(x=>'• '+x).join('\n')+'\n':'')+'Total: '+fmtMoney(t)+'\nReply YES to approve, or tell us which jobs you want.',r.phone); if(r.approval!=='Approved all') save({approval:'Waiting',status:r.status==='Estimate'?'Sent for approval':r.status}); }],
+      ['✅ Customer approved',()=>save({approval:'Approved all',status:'Approved',approvedBy:(r.approvedBy||'')+(r.approvedBy?'; ':'')+'OK '+fmtT(nowStamp())+' by '+me.u})],
+      ['🔔 Text: your car is ready',()=>{ shareText(coName()+': your '+(r.vehicle||'vehicle')+' is ready to pick up. Total '+fmtMoney(t)+'.',r.phone); if(r.status!=='Picked up') save({status:'Done – ready'}); }],
+      ['⭐ Ask for a review',()=>shareText('Thanks for choosing '+coName()+'! Would you leave us a quick review? It helps a lot.',r.phone)],
+      ['🔍 Start an inspection',()=>modForm('dvi',{ro:r.number,vehicle:r.vehicle,vin:r.vin,miles:r.milesIn,customer:r.customer,phone:r.phone,tech:r.tech||me.u,date:dNow()})],
+      ['🚗 Save vehicle to service history',()=>saveCustVehicle(r)]]; }};
+
+MODS.dvi={t:'dvi',name:'Digital inspections',feat:'vehicles',edit:'vehicles',icon:'<path d="M9 4h6v3H9zM6 5h3M15 5h3v16H6V5"/><path d="M9 12l2 2 4-4"/>',
+  fields:[['ro','RO #','text'],['vehicle','Vehicle','text',1],['vin','VIN'],['customer','Customer','text'],['phone','Customer phone','tel'],['miles','Miles','number'],['tech','Technician','user'],['date','Date','date']]
+    .concat(DVI_POINTS.map(p=>[p[0],p[1],'pick',0,GYR])).concat([['tread','Tread depth (32nds) LF / RF / LR / RR','text',0,0,1],['pads','Brake pads (mm) front / rear','text',0,0,1],['findings','What we found (shows to the customer)','area'],['recommend','What we recommend','area']]),
+  title:r=>r.vehicle||'(no vehicle)', sub:r=>[r.ro?'RO #'+r.ro:'',r.customer,r.date].filter(Boolean).join(' · '),
+  right:r=>{ const red=dviCount(r,GYR[2]), y=dviCount(r,GYR[1]); return '<b>'+(red?'🔴 '+red:'')+(y?' 🟡 '+y:'')+(!red&&!y?'🟢':'')+'</b><small>'+esc(r.tech||'')+'</small>'; },
+  chips:()=>[['all','All'],['red','Needs repair now',r=>dviCount(r,GYR[2])>0],['soon','Needs attention soon',r=>dviCount(r,GYR[1])>0]],
+  match:(r,c)=>[r.ro,r.vin].some(x=>norm(x)===norm(c)),
+  acts:(r)=>[['📲 Send inspection to customer',()=>{ const red=DVI_POINTS.filter(p=>r[p[0]]===GYR[2]).map(p=>p[1]), y=DVI_POINTS.filter(p=>r[p[0]]===GYR[1]).map(p=>p[1]), g=DVI_POINTS.filter(p=>r[p[0]]===GYR[0]).map(p=>p[1]);
+      shareText(coName()+' inspection – '+(r.vehicle||'your vehicle')+'\n'+(red.length?'🔴 Needs repair now: '+red.join(', ')+'\n':'')+(y.length?'🟡 Soon: '+y.join(', ')+'\n':'')+(g.length?'🟢 Good: '+g.join(', ')+'\n':'')+(r.findings?'\n'+r.findings+'\n':'')+(r.recommend?'We recommend: '+r.recommend+'\n':'')+'Photos are on file. Reply with any questions.',r.phone); }],
+    ['➕ Add the red and yellow items to the RO',()=>dviToRo(r)]]};
+
+MODS.canned={t:'canned',name:'Canned jobs',feat:'vehicles',edit:'vehicles',icon:'<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 9h8M8 13h8M8 17h5"/>',
+  fields:[['name','Job name (Oil change, Front brakes…)','text',1],['category','Category','pick',0,['Maintenance','Brakes','Engine','Electrical','Tires & alignment','Steering & suspension','Heating & A/C','Transmission','Diagnostics','Other']],['hours','Labor hours','number'],['rate','Labor rate $/hr','money'],['parts','Parts (one per line: part – qty – price)','lines'],['partsPrice','Parts $','money'],['price','Total price','money'],['note','Notes','area',0,0,1]],
+  title:r=>r.name||'(no name)', sub:r=>[r.category,r.hours?r.hours+' hr':''].filter(Boolean).join(' · '), right:r=>'<b>'+fmtMoney(r.price||num(r.hours)*num(r.rate)+num(r.partsPrice))+'</b>', chips:[['all','All']],
+  beforeSave:rec=>{ if(!rec.price&&(rec.hours||rec.partsPrice)) rec.price=Math.round((num(rec.hours)*num(rec.rate)+num(rec.partsPrice))*100)/100; },
+  acts:r=>[['➕ Add to a repair order',()=>addCannedToRo(r)]]};
+
+MODS.appts={t:'appts',name:'Shop appointments',feat:'vehicles',edit:'vehicles',icon:'<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
+  fields:[['date','Date','date',1],['time','Time (like 8:30 AM)','text'],['customer','Customer','text',1],['phone','Phone','tel'],['vehicle','Vehicle','text'],['service','What they’re coming in for','area'],['wait','Waiting or dropping off','pick',0,['Waiting','Dropping off','Needs a ride','Loaner car']],['advisor','Service writer','user'],['status','Status','pick',0,['Booked','Confirmed','Arrived','No show','Cancelled']],['source','Booked by','pick',0,['Phone','Walk-in','Website','Text','Returning customer'],1]],
+  title:r=>(r.time?r.time+' · ':'')+(r.customer||''), sub:r=>[r.date,r.vehicle,r.service].filter(Boolean).join(' · '), right:r=>'<b>'+esc(r.status||'Booked')+'</b>',
+  chips:()=>[['today','Today',r=>r.date===dNow()],['tom','Tomorrow',r=>r.date===dPlus(1)],['week','Next 7 days',r=>r.date>=dNow()&&r.date<=dPlus(7)],['all','All']],
+  acts:(r,save)=>[['📲 Send reminder',()=>{ shareText(coName()+': reminder of your appointment '+(r.date||'')+(r.time?' at '+r.time:'')+' for your '+(r.vehicle||'vehicle')+'. Reply C to confirm.',r.phone); }],
+    ['✅ Confirmed',()=>save({status:'Confirmed'})],['🚗 Arrived: start a repair order',()=>{ save({status:'Arrived'}); modForm('ros',{customer:r.customer,phone:r.phone,vehicle:r.vehicle,concern:r.service,advisor:r.advisor||me.u,status:'Estimate'}); }]]};
+
+MODS.cvehicles={t:'cveh',name:'Customer vehicles',feat:'vehicles',edit:'vehicles',icon:'<path d="M5 16V11l2-5h10l2 5v5"/><path d="M3 16h18v3H3z"/><circle cx="7.5" cy="13" r="1"/><circle cx="16.5" cy="13" r="1"/>',
+  fields:[['vehicle','Vehicle (year make model)','text',1],['customer','Owner','text',1],['phone','Phone','tel'],['email','Email','email'],['vin','VIN'],['plate','Plate'],['engine','Engine','text',0,0,1],['miles','Last miles','number'],['lastService','Last service','date'],['lastWhat','What we did last','area',0,0,1],
+    ['nextDate','Next service due (date)','date'],['nextMiles','Next service due (miles)','number'],['nextWhat','Next service','text'],['oilType','Oil type / capacity','text',0,0,1],['tireSize','Tire size','text',0,0,1],['notes','Notes','area',0,0,1]],
+  title:r=>r.vehicle||'(no vehicle)', sub:r=>[r.customer,r.plate].filter(Boolean).join(' · '), right:r=>'<b>'+esc(r.nextDate?'due '+r.nextDate:'')+'</b><small>'+esc(r.miles?(+r.miles).toLocaleString()+' mi':'')+'</small>',
+  chips:()=>[['all','All'],['due','Service due (30 days)',r=>due30(r.nextDate)],['over','Overdue',r=>past(r.nextDate)]],
+  match:(r,c)=>[r.vin,r.plate].some(x=>norm(x)===norm(c)),
+  acts:(r)=>[['📲 Text a service reminder',()=>shareText(coName()+': your '+(r.vehicle||'vehicle')+' is due for '+(r.nextWhat||'service')+(r.nextDate?' around '+r.nextDate:'')+(r.nextMiles?' or '+(+r.nextMiles).toLocaleString()+' miles':'')+'. Want us to set up a time?',r.phone)],
+    ['📋 Service history',()=>serviceHistory(r)],['🔧 New repair order',()=>modForm('ros',{customer:r.customer,phone:r.phone,email:r.email,vehicle:r.vehicle,vin:r.vin,plate:r.plate,status:'Estimate',advisor:me.u})],['📅 Book an appointment',()=>modForm('appts',{customer:r.customer,phone:r.phone,vehicle:r.vehicle,date:dPlus(1),service:r.nextWhat||''})]]};
+
+MODS.matrix={t:'matrix',name:'Parts & labor pricing',feat:'vehicles',edit:'vehicles',icon:'<path d="M4 20V4M4 20h16"/><path d="M8 16l4-5 3 3 5-7"/>',
+  fields:[['kind','Type','pick',1,['Parts markup','Labor rate']],['from','Cost from $','money'],['to','Cost up to $ (blank = no limit)','money'],['markup','Markup % (parts)','number'],['rate','Labor rate $/hr','money'],['name','Name (like Standard, Diesel, Fleet)','text'],['note','Notes','area',0,0,1]],
+  title:r=>r.kind==='Labor rate'?(r.name||'Labor rate'):'$'+num(r.from).toFixed(2)+(r.to?' – $'+num(r.to).toFixed(2):'+'), sub:r=>[r.kind,r.name].filter(Boolean).join(' · '), right:r=>'<b>'+esc(r.kind==='Labor rate'?fmtMoney(r.rate)+'/hr':(r.markup||0)+'%')+'</b>', chips:[['all','All']]};
+
+MODS.sublets={t:'sublets',name:'Sublets',feat:'vehicles',edit:'vehicles',icon:'<path d="M4 12h12M12 8l4 4-4 4"/><rect x="17" y="6" width="4" height="12" rx="1"/>',
+  fields:[['ro','RO #','text',1],['vendor','Sent to (shop / vendor)','text',1],['work','Work','area',1],['cost','Our cost','money'],['price','Charge the customer','money'],['sent','Sent on','date'],['back','Back on','date'],['status','Status','pick',0,['Sent out','Back','Billed']],['po','Their invoice #','text',0,0,1]],
+  title:r=>r.vendor+(r.ro?' · RO #'+r.ro:''), sub:r=>String(r.work||'').slice(0,60), right:r=>'<b>'+esc(r.status||'Sent out')+'</b><small>'+fmtMoney(r.price)+'</small>', chips:()=>[['out','Out now',r=>!r.status||r.status==='Sent out'],['all','All']]};
+
+MODS.repwarr={t:'repwarr',name:'Repair warranties & comebacks',feat:'vehicles',edit:'vehicles',icon:'<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/>',
+  fields:[['ro','Original RO #','text',1],['customer','Customer','text'],['vehicle','Vehicle','text'],['part','Part or job','text',1],['start','Start date','date'],['months','Months','number'],['miles','Miles covered','number'],['startMiles','Miles at start','number'],['claim','Came back for','area',0,0,1],['vendor','Part vendor (for a claim)','text',0,0,1],['status','Status','pick',0,['Active','Claimed','Ended']]],
+  title:r=>r.part||'(part)', sub:r=>[r.customer,r.vehicle,r.ro?'RO #'+r.ro:''].filter(Boolean).join(' · '),
+  right:r=>{ const end=r.start&&r.months?(()=>{ const d=new Date(r.start); d.setMonth(d.getMonth()+num(r.months)); return d.toISOString().slice(0,10); })():''; return '<b>'+esc(r.status||'Active')+'</b><small>'+esc(end?'ends '+end:'')+'</small>'; },
+  chips:()=>[['act','Active',r=>!r.status||r.status==='Active'],['cl','Comebacks',r=>r.status==='Claimed'],['all','All']]};
+
+/* ======== FLEET ======== */
+MODS.fleet={t:'fleet',name:'Fleet vehicles',feat:'vehicles',edit:'vehicles',icon:TRUCK,
+  fields:[['unit','Unit # / name','text',1],['vin','VIN'],['vehicle','Year make model','text'],['plate','Plate'],['type','Type','pick',0,['Car','Pickup','Van','Box truck','Semi','Trailer','Bus','Equipment','Other']],['status','Status','pick',0,['Active','In the shop','Out of service','Sold']],
+    ['driver','Driver','user'],['group','Group / location','text'],['odometer','Odometer','number'],['hours','Engine hours','number',0,0,1],['fuelType','Fuel','pick',0,['Gas','Diesel','Electric','Hybrid','Other'],1],
+    ['regExp','Registration expires','date'],['insExp','Insurance expires','date'],['inspExp','State inspection / emissions due','date'],['warrExp','Warranty ends','date',0,0,1],['bought','Bought on','date',0,0,1],['price','Bought for','money',0,0,1],['loan','Loan / lease payment per month','money',0,0,1],['notes','Notes','area',0,0,1]],
+  title:r=>(r.unit||'')+(r.vehicle?' · '+r.vehicle:''), sub:r=>[r.status,r.driver,r.group].filter(Boolean).join(' · '),
+  right:r=>{ const ren=[r.regExp,r.insExp,r.inspExp].filter(Boolean).sort()[0]; return '<b>'+esc(r.odometer?(+r.odometer).toLocaleString()+' mi':'')+'</b><small class="'+(ren&&due30(ren)?'late':'')+'">'+esc(ren&&due30(ren)?'renew '+ren:'')+'</small>'; },
+  chips:()=>[['act','Active',r=>!r.status||r.status==='Active'],['shop','In the shop',r=>r.status==='In the shop'],['ren','Renewals due (30 days)',r=>[r.regExp,r.insExp,r.inspExp,r.warrExp].some(due30)],['oos','Out of service',r=>r.status==='Out of service'],['all','All']],
+  match:(r,c)=>[r.unit,r.vin,r.plate].some(x=>norm(x)===norm(c)),
+  quick:[['📊 Report',()=>fleetReport()],['🔔 What’s due',()=>fleetDue()]],
+  acts:(r,save)=>[['⛽ Log fuel',()=>modForm('fuel',{vehicle:r.unit,date:dNow(),driver:me.u,odometer:r.odometer})],['📏 Update the odometer',()=>meterDialog(r,save)],['⚠️ Report a problem',()=>modForm('issues',{vehicle:r.unit,date:dNow(),reporter:me.u,status:'Open'})],
+    ['🛠️ New work order',()=>modForm('wos',{vehicle:r.unit,opened:dNow(),odometer:r.odometer,status:'Open'})],['🔁 Assign a driver',()=>modForm('assign',{vehicle:r.unit,start:dNow(),startMiles:r.odometer,driver:''})],['💵 Cost per mile',()=>vehicleCost(r)]]};
+
+MODS.fuel={t:'fuel',name:'Fuel log',feat:'vehicles',edit:'vehicles',icon:'<path d="M4 21V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v16"/><path d="M4 11h10M14 8l3 3v7a1.5 1.5 0 0 0 3 0V9l-3-3"/>',
+  fields:[['date','Date','date',1],['vehicle','Vehicle (unit #)','text',1],['odometer','Odometer','number',1],['gallons','Gallons (or kWh)','number',1],['total','Total $','money',1],['station','Station','text'],['fuelType','Fuel','pick',0,['Regular','Mid-grade','Premium','Diesel','DEF','Electric charge']],['full','Filled the tank?','pick',0,['Yes','No']],['driver','Driver','user'],['card','Fuel card #','text',0,0,1]],
+  title:r=>(r.vehicle||'')+' · '+(r.gallons||'')+' gal', sub:r=>[r.date,r.station,r.driver].filter(Boolean).join(' · '), right:r=>'<b>'+fmtMoney(r.total)+'</b><small>'+esc(r.gallons&&r.total?'$'+(num(r.total)/num(r.gallons)).toFixed(3)+'/gal':'')+'</small>',
+  chips:()=>[['mo','This month',r=>String(r.date).slice(0,7)===dNow().slice(0,7)],['all','All']],
+  afterSave:rec=>bumpOdometer(rec.vehicle,rec.odometer)};
+
+MODS.pm={t:'pm',name:'Service schedules',feat:'vehicles',edit:'vehicles',icon:'<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9 2h6"/>',
+  fields:[['vehicle','Vehicle (unit #, or “All vans”)','text',1],['task','Service (oil change, tire rotation…)','text',1],['everyMiles','Every … miles','number'],['everyMonths','Every … months','number'],['everyHours','Every … engine hours','number',0,0,1],['lastDate','Last done (date)','date'],['lastMiles','Last done (miles)','number'],['soonMiles','Warn me … miles early','number',0,0,1],['who','Who does it (person or shop)','text'],['note','Notes','area',0,0,1]],
+  title:r=>r.task+' · '+r.vehicle, sub:r=>[r.everyMiles?'every '+(+r.everyMiles).toLocaleString()+' mi':'',r.everyMonths?'every '+r.everyMonths+' mo':''].filter(Boolean).join(' · '),
+  right:r=>{ const s=pmStatus(r); return '<b class="'+(s.over?'late':'')+'">'+esc(s.label)+'</b>'; },
+  chips:()=>[['due','Due or overdue',r=>pmStatus(r).due],['all','All']],
+  acts:(r,save)=>[['✅ Mark done today',()=>{ const v=fleetByUnit(r.vehicle); save({lastDate:dNow(),lastMiles:v&&v.odometer||r.lastMiles}); toast('Next one is scheduled'); }],['🛠️ Make a work order',()=>modForm('wos',{vehicle:r.vehicle,opened:dNow(),tasks:r.task,status:'Open'})]]};
+
+MODS.issues={t:'issues',name:'Vehicle problems',feat:'vehicles',edit:'vehicles',icon:'<path d="M12 3l9 16H3z"/><path d="M12 10v4M12 17v.01"/>',
+  fields:[['vehicle','Vehicle (unit #)','text',1],['what','What’s wrong','area',1],['date','Reported on','date'],['reporter','Reported by','user'],['priority','How bad','pick',0,['Can still drive','Fix soon','Don’t drive']],['odometer','Odometer','number',0,0,1],['status','Status','pick',0,['Open','On a work order','Fixed','Won’t fix']],['wo','Work order #','text',0,0,1]],
+  title:r=>(r.priority==='Don’t drive'?'🔴 ':'')+(r.vehicle||'')+' · '+String(r.what||'').slice(0,50), sub:r=>[r.date,r.reporter].filter(Boolean).join(' · '), right:r=>'<b>'+esc(r.status||'Open')+'</b>',
+  chips:()=>[['open','Open',r=>!r.status||r.status==='Open'||r.status==='On a work order'],['bad','Don’t drive',r=>r.priority==='Don’t drive'&&r.status!=='Fixed'],['all','All']],
+  acts:(r,save)=>[['🛠️ Put on a work order',async()=>{ await save({status:'On a work order'}); modForm('wos',{vehicle:r.vehicle,opened:dNow(),tasks:r.what,status:'Open',odometer:r.odometer}); }],['✅ Fixed',()=>save({status:'Fixed'})]]};
+
+MODS.wos={t:'wos',name:'Work orders',feat:'vehicles',edit:'vehicles',icon:'<path d="M6 3h12v18H6z"/><path d="M9 8h6M9 12h6M9 16h3"/>',
+  fields:[['number','WO #','text'],['vehicle','Vehicle (unit #)','text',1],['tasks','Work to do','area',1],['opened','Opened','date'],['due','Due','date'],['assigned','Mechanic','user'],['vendor','Or outside shop','text'],['odometer','Odometer','number'],['status','Status','pick',0,['Open','In progress','Waiting on parts','Done']],
+    ['labor','Labor $','money'],['parts','Parts $','money'],['other','Other $','money',0,0,1],['partsUsed','Parts used (one per line)','lines',0,0,1],['closed','Finished on','date',0,0,1],['invoice','Vendor invoice #','text',0,0,1]],
+  title:r=>(r.number?'#'+r.number+' · ':'')+(r.vehicle||''), sub:r=>[String(r.tasks||'').slice(0,40),r.assigned||r.vendor].filter(Boolean).join(' · '), right:r=>'<b>'+esc(r.status||'Open')+'</b><small>'+fmtMoney(num(r.labor)+num(r.parts)+num(r.other))+'</small>',
+  chips:()=>[['open','Open',r=>r.status!=='Done'],['mine','Mine',r=>r.assigned===me.u],['done','Done',r=>r.status==='Done'],['all','All']],
+  beforeSave:(rec,row)=>{ if(!rec.number&&!(row&&row.number)) rec.number=String(500+((modState.wos&&modState.wos.rows)||[]).length+1); if(rec.status==='Done'&&!rec.closed) rec.closed=dNow(); },
+  afterSave:rec=>{ bumpOdometer(rec.vehicle,rec.odometer); if(rec.status==='Done') closePmFor(rec); }};
+
+MODS.tires={t:'tires',name:'Tires',feat:'vehicles',edit:'vehicles',icon:'<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/>',
+  fields:[['vehicle','Vehicle (unit #)','text',1],['position','Position','pick',0,['Left front','Right front','Left rear','Right rear','Left rear inner','Right rear inner','Spare','In storage']],['brand','Brand & model','text'],['size','Size','text'],['dot','DOT / serial','text'],['installed','Installed on','date'],['installMiles','Installed at (miles)','number'],['tread','Tread (32nds)','number'],['pressure','Pressure (psi)','number',0,0,1],['cost','Cost','money',0,0,1],['status','Status','pick',0,['On the vehicle','In storage','Replaced']]],
+  title:r=>(r.vehicle||'')+' · '+(r.position||''), sub:r=>[r.brand,r.size].filter(Boolean).join(' · '), right:r=>'<b class="'+(r.tread&&+r.tread<=4?'late':'')+'">'+esc(r.tread?r.tread+'/32':'')+'</b>',
+  chips:()=>[['low','Low tread (4/32 or less)',r=>r.tread!==''&&r.tread!=null&&+r.tread<=4&&r.status!=='Replaced'],['all','All']]};
+
+MODS.drivers={t:'drivers',name:'Drivers',feat:'vehicles',edit:'vehicles',icon:'<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-8 8-8s8 3.6 8 8"/>',
+  fields:[['name','Name','text',1],['phone','Phone','tel'],['email','Email','email'],['license','License #','text'],['class','License class','pick',0,['Regular','CDL A','CDL B','CDL C','Chauffeur','Learner']],['licExp','License expires','date'],['medExp','Medical card expires','date'],['endorse','Endorsements','text',0,0,1],['mvr','Last driving record check','date',0,0,1],['vehicle','Usually drives (unit #)','text'],['notes','Notes','area',0,0,1]],
+  title:r=>r.name||'(no name)', sub:r=>[r.class,r.vehicle].filter(Boolean).join(' · '), right:r=>{ const e=[r.licExp,r.medExp].filter(Boolean).sort()[0]; return '<small class="'+(e&&due30(e)?'late':'')+'">'+esc(e?'renew '+e:'')+'</small>'; },
+  chips:()=>[['exp','Renewals due (30 days)',r=>[r.licExp,r.medExp].some(due30)],['all','All']]};
+
+MODS.assign={t:'assign',name:'Vehicle assignments',feat:'vehicles',edit:'vehicles',icon:'<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6M22 11h-6"/>',
+  fields:[['vehicle','Vehicle (unit #)','text',1],['driver','Driver','user',1],['start','From','date'],['end','Until (blank = still has it)','date'],['startMiles','Odometer at start','number'],['endMiles','Odometer at end','number'],['note','Notes','area',0,0,1]],
+  title:r=>(r.vehicle||'')+' → '+(r.driver||''), sub:r=>[r.start,r.end?'to '+r.end:'now'].filter(Boolean).join(' '), right:r=>'<small>'+esc(r.endMiles&&r.startMiles?(num(r.endMiles)-num(r.startMiles)).toLocaleString()+' mi':'')+'</small>',
+  chips:()=>[['now','Right now',r=>!r.end],['all','All']],
+  afterSave:rec=>{ if(!rec.end){ const v=fleetByUnit(rec.vehicle); if(v&&v.driver!==rec.driver) api('rec',{t:'fleet',op:'save',rec:{id:v.id,driver:rec.driver}},true).then(j=>{ const st=modState.fleet; if(st&&st.rows){ const i=st.rows.findIndex(x=>x.id===v.id); if(i>=0) st.rows[i]=j.row; } }).catch(()=>{}); } }};
+
+MODS.vcosts={t:'vcosts',name:'Vehicle costs',feat:'vehicles',edit:'vehicles',icon:'<rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/>',
+  fields:[['vehicle','Vehicle (unit #)','text',1],['date','Date','date',1],['kind','What for','pick',1,['Insurance','Registration','Tolls','Parking','Loan / lease','Repair (outside)','Washing','Tickets & fines','Other']],['amount','Amount','money',1],['vendor','Paid to','text'],['note','Notes','area',0,0,1]],
+  title:r=>(r.vehicle||'')+' · '+(r.kind||''), sub:r=>[r.date,r.vendor].filter(Boolean).join(' · '), right:r=>'<b>'+fmtMoney(r.amount)+'</b>', chips:()=>[['mo','This month',r=>String(r.date).slice(0,7)===dNow().slice(0,7)],['all','All']]};
+
+const AUTO_SHOP=['ros','dvi','appts','cvehicles','canned','matrix','sublets','repwarr'], AUTO_FLEET=['fleet','fuel','pm','issues','wos','tires','drivers','assign','vcosts'];
+AUTO_SHOP.concat(AUTO_FLEET).forEach(k=>INFO_LISTS[k]=1);
+
+/* ---- helpers the lists use ---- */
+function fleetByUnit(u){ const L=(modState.fleet&&modState.fleet.rows)||[]; return L.find(v=>norm(v.unit)===norm(u)||norm(v.vin)===norm(u)||norm(v.plate)===norm(u)); }
+async function bumpOdometer(unit,odo){ if(!unit||!odo) return; await modLoad('fleet'); const v=fleetByUnit(unit); if(v&&num(odo)>num(v.odometer)){ try{ const j=await api('rec',{t:'fleet',op:'save',rec:{id:v.id,odometer:odo}},true); const st=modState.fleet,i=st.rows.findIndex(x=>x.id===v.id); if(i>=0) st.rows[i]=j.row; }catch(e){} } }
+function pmStatus(r){ const v=fleetByUnit(r.vehicle), odo=v?num(v.odometer):0; let nextD='',nextM=0;
+  if(r.everyMonths&&r.lastDate){ const d=new Date(r.lastDate); d.setMonth(d.getMonth()+num(r.everyMonths)); nextD=d.toISOString().slice(0,10); }
+  if(r.everyMiles&&r.lastMiles!==''&&r.lastMiles!=null) nextM=num(r.lastMiles)+num(r.everyMiles);
+  const soon=num(r.soonMiles)||500, overD=nextD&&nextD<dNow(), overM=nextM&&odo&&odo>=nextM, dueD=nextD&&nextD<=dPlus(14), dueM=nextM&&odo&&odo>=nextM-soon;
+  if(!r.lastDate&&!r.lastMiles) return {due:true,over:false,label:'Never done'};
+  return {due:!!(dueD||dueM),over:!!(overD||overM),label:(overD||overM?'Overdue':dueD||dueM?'Due soon':'OK')+(nextM?' · '+nextM.toLocaleString()+' mi':'')+(nextD?' · '+nextD:'')}; }
+async function closePmFor(wo){ const L=await modLoad('pm'); for(const p of (L||[])) if(norm(p.vehicle)===norm(wo.vehicle)&&norm(wo.tasks).includes(norm(p.task))){ try{ await api('rec',{t:'pm',op:'save',rec:{id:p.id,lastDate:wo.closed||dNow(),lastMiles:wo.odometer||p.lastMiles}},true); }catch(e){} } modLoad('pm',true); }
+function meterDialog(v,save){ openDlg('<h3>Odometer for '+esc(v.unit)+'</h3><label class="f" for="mtO">Miles now</label><input class="in" id="mtO" type="number" inputmode="decimal" value="'+esc(v.odometer||'')+'"><label class="f" for="mtH">Engine hours (if it has them)</label><input class="in" id="mtH" type="number" inputmode="decimal" value="'+esc(v.hours||'')+'"><div class="row"><button class="btn grow" id="mtS">Save</button><button class="btn ghost" id="mtX">Cancel</button></div>');
+  $('mtX').onclick=()=>modDetail('fleet',v); $('mtS').onclick=()=>{ const o=$('mtO').value, h=$('mtH').value; if(o&&num(o)<num(v.odometer)){ toast('That’s lower than the last reading ('+v.odometer+').'); return; } save({odometer:o,hours:h}); }; }
+async function saveCustVehicle(r){ const L=await modLoad('cvehicles'); const hit=(L||[]).find(x=>(r.vin&&norm(x.vin)===norm(r.vin))||(r.plate&&norm(x.plate)===norm(r.plate))||(norm(x.vehicle)===norm(r.vehicle)&&norm(x.customer)===norm(r.customer)));
+  const rec={vehicle:r.vehicle,customer:r.customer,phone:r.phone,email:r.email,vin:r.vin,plate:r.plate,miles:r.milesOut||r.milesIn,lastService:dNow(),lastWhat:(lines(r.jobs).join('; ')||String(r.concern||'')).slice(0,300)}; if(hit) rec.id=hit.id;
+  try{ await api('rec',{t:'cveh',op:'save',rec},true); modLoad('cvehicles',true); toast(hit?'Service history updated':'Vehicle saved'); }catch(e){ toast(e.message); } }
+async function serviceHistory(v){ const L=await modLoad('ros'); const mine=(L||[]).filter(r=>(v.vin&&norm(r.vin)===norm(v.vin))||(v.plate&&norm(r.plate)===norm(v.plate))||(norm(r.vehicle)===norm(v.vehicle)&&norm(r.customer)===norm(v.customer))).sort((a,b)=>String(b.updated).localeCompare(String(a.updated)));
+  openDlg('<h3>Service history</h3><div class="sub">'+esc(v.vehicle)+'</div>'+(mine.length?mine.map(r=>'<button class="mRow" data-sh="'+esc(r.id)+'"><div class="mL"><b>RO #'+esc(r.number||'')+' · '+esc(String(r.updated||'').slice(0,10))+'</b><small>'+esc((lines(r.jobs).join('; ')||String(r.concern||'')).slice(0,90))+'</small></div><div class="mR"><b>'+fmtMoney(roTotal(r))+'</b></div></button>').join(''):'<p class="sub">No repair orders yet.</p>')+'<button class="btn ghost full" id="shX">Close</button>');
+  $('shX').onclick=()=>modDetail('cvehicles',v); for(const b of document.querySelectorAll('#dlg [data-sh]')) b.onclick=()=>modDetail('ros',mine.find(r=>r.id===b.dataset.sh)); }
+async function dviToRo(d){ const L=await modLoad('ros'); const ro=(L||[]).find(r=>d.ro&&norm(r.number)===norm(d.ro)); const items=DVI_POINTS.filter(p=>d[p[0]]===GYR[2]||d[p[0]]===GYR[1]).map(p=>p[1]+(d[p[0]]===GYR[2]?' (needs repair now)':' (soon)'));
+  if(!items.length){ toast('Nothing red or yellow on this one.'); return; }
+  if(ro){ try{ await api('rec',{t:'ros',op:'save',rec:{id:ro.id,jobs:lines(ro.jobs).concat(items)}},true); modLoad('ros',true); toast('Added to RO #'+ro.number); }catch(e){ toast(e.message); } }
+  else modForm('ros',{customer:d.customer,phone:d.phone,vehicle:d.vehicle,vin:d.vin,milesIn:d.miles,jobs:items,status:'Estimate',tech:d.tech}); }
+async function addCannedToRo(c){ const L=await modLoad('ros'); const open=(L||[]).filter(r=>!/Picked up|Declined/.test(r.status||''));
+  openDlg('<h3>Add “'+esc(c.name)+'” to…</h3>'+(open.length?open.map(r=>'<button class="mRow" data-cr="'+esc(r.id)+'"><div class="mL"><b>'+esc(MODS.ros.title(r))+'</b><small>'+esc(r.vehicle||'')+'</small></div></button>').join(''):'<p class="sub">No open repair orders.</p>')+'<button class="btn ghost full" id="crN">New repair order with this job</button><button class="btn ghost full" id="crX">Cancel</button>');
+  const line=c.name+' – '+(c.hours||0)+' hr – '+fmtMoney(c.partsPrice||0);
+  $('crX').onclick=closeDlg; $('crN').onclick=()=>modForm('ros',{jobs:line,hours:c.hours,labor:num(c.hours)*num(c.rate)||'',parts:c.partsPrice,status:'Estimate',advisor:me.u});
+  for(const b of document.querySelectorAll('#dlg [data-cr]')) b.onclick=async()=>{ const r=open.find(x=>x.id===b.dataset.cr); try{ await api('rec',{t:'ros',op:'save',rec:{id:r.id,jobs:lines(r.jobs).concat([line]),hours:num(r.hours)+num(c.hours),labor:Math.round((num(r.labor)+num(c.hours)*num(c.rate))*100)/100,parts:Math.round((num(r.parts)+num(c.partsPrice))*100)/100}},true); modLoad('ros',true); closeDlg(); toast('Added to RO #'+r.number); }catch(e){ toast(e.message); } }; }
+async function matrixCalc(){ const M=await modLoad('matrix'); const tiers=(M||[]).filter(r=>r.kind!=='Labor rate').sort((a,b)=>num(a.from)-num(b.from)), rates=(M||[]).filter(r=>r.kind==='Labor rate');
+  const mk=c=>{ const t=tiers.find(x=>c>=num(x.from)&&(!x.to||c<=num(x.to))); return t?num(t.markup):(c<10?150:c<50?100:c<100?75:c<250?50:35); };
+  openDlg('<h3>Parts price calculator</h3><p class="sub">'+(tiers.length?'Uses your markup steps.':'No markup steps set yet, so it uses a common one. Add your own in Parts & labor pricing.')+'</p><label class="f" for="mcC">Our cost $</label><input class="in" id="mcC" type="number" inputmode="decimal"><label class="f" for="mcQ">How many</label><input class="in" id="mcQ" type="number" inputmode="decimal" value="1"><div class="dBig big" id="mcR"><span>Charge the customer</span><b>$0.00</b></div>'+
+    (rates.length?'<div class="sub">Labor rates: '+rates.map(r=>esc((r.name||'Standard')+' '+fmtMoney(r.rate)+'/hr')).join(' · ')+'</div>':'')+'<button class="btn ghost full" id="mcX">Close</button>');
+  const go=()=>{ const c=num($('mcC').value), q=num($('mcQ').value)||1, m=mk(c), p=Math.round(c*(1+m/100)*100)/100; $('mcR').innerHTML='<span>Charge the customer ('+m+'% markup)</span><b>'+fmtMoney(p*q)+(q>1?' <small>('+fmtMoney(p)+' each)</small>':'')+'</b>'; };
+  $('mcC').oninput=go; $('mcQ').oninput=go; $('mcX').onclick=closeDlg; }
+async function techBoard(){ const L=await modLoad('ros'); const open=(L||[]).filter(r=>!/Picked up|Declined/.test(r.status||'')), techs=[...new Set(open.map(r=>r.tech||'Not assigned'))];
+  openDlg('<h3>Technician board</h3><div class="board">'+techs.map(t=>{ const l=open.filter(r=>(r.tech||'Not assigned')===t), hrs=l.reduce((a,r)=>a+num(r.hours),0); return '<div class="bCol"><div class="bHead">'+esc(t)+' <i>'+l.length+' · '+hrs.toFixed(1)+' hr</i></div>'+l.map(r=>'<button class="bCard'+(r.promised&&past(r.promised)?' late':'')+'" data-tb="'+esc(r.id)+'"><b>'+esc(r.vehicle||MODS.ros.title(r))+'</b><small>'+esc(r.status||'')+(r.promised?' · due '+r.promised:'')+'</small></button>').join('')+'</div>'; }).join('')+'</div><button class="btn ghost full" id="tbX">Close</button>');
+  $('tbX').onclick=closeDlg; for(const b of document.querySelectorAll('#dlg [data-tb]')) b.onclick=()=>modDetail('ros',open.find(r=>r.id===b.dataset.tb)); }
+function repPick(cb){ return '<div class="seg" style="grid-template-columns:repeat(4,1fr);margin:6px 0 10px" id="rpP">'+[['7','7 days'],['30','30 days'],['90','90 days'],['365','Year']].map((p,i)=>'<button type="button" data-rp="'+p[0]+'"'+(i===1?' class="on"':'')+'>'+p[1]+'</button>').join('')+'</div><div id="rpOut"></div>'; }
+function bindRep(draw){ let days=30; const go=()=>draw(days); for(const b of document.querySelectorAll('#rpP [data-rp]')) b.onclick=()=>{ days=+b.dataset.rp; for(const x of document.querySelectorAll('#rpP [data-rp]')) x.classList.toggle('on',x===b); go(); }; go(); }
+const statRow=(a,b)=>'<div class="dRow"><span>'+esc(a)+'</span><b>'+esc(b)+'</b></div>';
+async function shopReport(){ openDlg('<h3>Shop report</h3><p class="sub">Loading…</p>'); const [R,D,A]=await Promise.all([modLoad('ros',true),modLoad('dvi'),modLoad('appts')]);
+  openDlg('<h3>Shop report</h3>'+repPick()+'<button class="btn ghost full" id="srX">Close</button>'); $('srX').onclick=closeDlg;
+  bindRep(days=>{ const from=dPlus(-days), L=(R||[]).filter(r=>String(r.updated||'').slice(0,10)>=from), done=L.filter(r=>/Done|Picked/.test(r.status||'')), sales=done.reduce((a,r)=>a+roTotal(r),0), lab=done.reduce((a,r)=>a+num(r.labor),0), parts=done.reduce((a,r)=>a+num(r.parts),0), pc=done.reduce((a,r)=>a+num(r.partsCost),0), hrs=done.reduce((a,r)=>a+num(r.hours),0);
+    const est=L.filter(r=>r.approval&&r.approval!=='Not sent'), apr=est.filter(r=>/Approved/.test(r.approval)), techs={}; done.forEach(r=>{ const t=r.tech||'Not assigned'; techs[t]=techs[t]||{n:0,h:0,s:0}; techs[t].n++; techs[t].h+=num(r.hours); techs[t].s+=roTotal(r); });
+    const insp=(D||[]).filter(d=>(d.date||'')>=from), noShow=(A||[]).filter(a=>(a.date||'')>=from&&a.status==='No show').length;
+    $('rpOut').innerHTML='<div class="dCards">'+[['Car count',done.length],['Sales',fmtMoney(sales)],['Average RO',fmtMoney(done.length?sales/done.length:0)],['Hours sold',hrs.toFixed(1)],['Effective labor rate',fmtMoney(hrs?lab/hrs:0)+'/hr'],['Parts profit',pc?Math.round((parts-pc)/Math.max(parts,1)*100)+'%':'–']].map(x=>'<div class="dCard"><span>'+x[0]+'</span><b>'+esc(x[1])+'</b></div>').join('')+'</div>'+
+      statRow('Labor',fmtMoney(lab))+statRow('Parts',fmtMoney(parts))+statRow('Estimates approved',est.length?Math.round(apr.length/est.length*100)+'% ('+apr.length+' of '+est.length+')':'–')+statRow('Inspections done',insp.length+' ('+insp.filter(d=>dviCount(d,GYR[2])).length+' with red items)')+statRow('Declined work to follow up',(R||[]).filter(r=>r.declined).length)+statRow('Not paid yet',fmtMoney(done.filter(r=>r.paid!=='Paid').reduce((a,r)=>a+roTotal(r),0)))+statRow('No-shows',noShow)+
+      '<h4 style="margin:12px 0 4px">By technician</h4>'+(Object.keys(techs).length?Object.entries(techs).map(([t,v])=>statRow(t,v.n+' cars · '+v.h.toFixed(1)+' hr · '+fmtMoney(v.s))).join(''):'<p class="sub">No finished repair orders in this time.</p>'); }); }
+async function vehicleCostRows(unit,from){ const [F,W,C]=await Promise.all([modLoad('fuel'),modLoad('wos'),modLoad('vcosts')]); const on=r=>norm(r.vehicle)===norm(unit)&&(!from||String(r.date||r.opened||r.closed||'')>=from);
+  const fuel=(F||[]).filter(on), wos=(W||[]).filter(on), oth=(C||[]).filter(on); const fuelCost=fuel.reduce((a,r)=>a+num(r.total),0), gal=fuel.reduce((a,r)=>a+num(r.gallons),0), svc=wos.reduce((a,r)=>a+num(r.labor)+num(r.parts)+num(r.other),0), other=oth.reduce((a,r)=>a+num(r.amount),0);
+  const odos=fuel.map(r=>num(r.odometer)).concat(wos.map(r=>num(r.odometer))).filter(Boolean).sort((a,b)=>a-b), miles=odos.length>1?odos[odos.length-1]-odos[0]:0;
+  return {fuelCost,gal,svc,other,miles,total:fuelCost+svc+other,mpg:miles&&gal?miles/gal:0}; }
+async function vehicleCost(v){ openDlg('<h3>'+esc(v.unit)+' costs</h3>'+repPick()+'<button class="btn ghost full" id="vcX">Close</button>'); $('vcX').onclick=()=>modDetail('fleet',v);
+  bindRep(async days=>{ const c=await vehicleCostRows(v.unit,dPlus(-days)); $('rpOut').innerHTML='<div class="dCards">'+[['Cost per mile',c.miles?fmtMoney(c.total/c.miles):'–'],['Total',fmtMoney(c.total)],['Miles',c.miles.toLocaleString()],['MPG',c.mpg?c.mpg.toFixed(1):'–']].map(x=>'<div class="dCard"><span>'+x[0]+'</span><b>'+esc(x[1])+'</b></div>').join('')+'</div>'+statRow('Fuel',fmtMoney(c.fuelCost))+statRow('Service & repairs',fmtMoney(c.svc))+statRow('Other (insurance, tolls…)',fmtMoney(c.other)); }); }
+async function fleetReport(){ openDlg('<h3>Fleet report</h3><p class="sub">Loading…</p>'); const V=await modLoad('fleet',true); await Promise.all([modLoad('fuel'),modLoad('wos'),modLoad('vcosts'),modLoad('pm'),modLoad('issues')]);
+  openDlg('<h3>Fleet report</h3>'+repPick()+'<button class="btn ghost full" id="frX">Close</button>'); $('frX').onclick=closeDlg;
+  bindRep(async days=>{ const from=dPlus(-days), rows=[]; let T={total:0,miles:0,fuel:0,svc:0,gal:0};
+    for(const v of (V||[]).filter(v=>v.status!=='Sold')){ const c=await vehicleCostRows(v.unit,from); rows.push([v,c]); T.total+=c.total; T.miles+=c.miles; T.fuel+=c.fuelCost; T.svc+=c.svc; T.gal+=c.gal; }
+    rows.sort((a,b)=>(b[1].miles?b[1].total/b[1].miles:0)-(a[1].miles?a[1].total/a[1].miles:0));
+    const pmDue=((modState.pm&&modState.pm.rows)||[]).filter(r=>pmStatus(r).over).length, iss=((modState.issues&&modState.issues.rows)||[]).filter(r=>!r.status||r.status==='Open').length, shop=(V||[]).filter(v=>v.status==='In the shop'||v.status==='Out of service').length;
+    $('rpOut').innerHTML='<div class="dCards">'+[['Cost per mile',T.miles?fmtMoney(T.total/T.miles):'–'],['Total spent',fmtMoney(T.total)],['Miles driven',T.miles.toLocaleString()],['Fleet MPG',T.miles&&T.gal?(T.miles/T.gal).toFixed(1):'–'],['Service overdue',pmDue],['Open problems',iss]].map(x=>'<div class="dCard"><span>'+x[0]+'</span><b>'+esc(x[1])+'</b></div>').join('')+'</div>'+
+      statRow('Fuel',fmtMoney(T.fuel))+statRow('Service & repairs',fmtMoney(T.svc))+statRow('Vehicles not on the road',shop+' of '+(V||[]).length)+'<h4 style="margin:12px 0 4px">Cost per mile, by vehicle</h4>'+(rows.length?rows.map(([v,c])=>statRow(v.unit+(v.vehicle?' · '+v.vehicle:''),(c.miles?fmtMoney(c.total/c.miles)+'/mi · ':'')+fmtMoney(c.total)+(c.mpg?' · '+c.mpg.toFixed(1)+' mpg':''))).join(''):'<p class="sub">No vehicles yet.</p>'); }); }
+async function fleetDue(){ const [V,P,D,T]=await Promise.all([modLoad('fleet'),modLoad('pm'),modLoad('drivers'),modLoad('tires')]); const L=[];
+  (P||[]).forEach(r=>{ const s=pmStatus(r); if(s.due) L.push(['pm',r,(s.over?'🔴 ':'🟡 ')+r.task+' · '+r.vehicle,s.label]); });
+  (V||[]).forEach(v=>[['regExp','Registration'],['insExp','Insurance'],['inspExp','Inspection / emissions'],['warrExp','Warranty']].forEach(([k,n])=>{ if(due30(v[k])) L.push(['fleet',v,(past(v[k])?'🔴 ':'🟡 ')+n+' · '+v.unit,v[k]]); }));
+  (D||[]).forEach(d=>[['licExp','License'],['medExp','Medical card']].forEach(([k,n])=>{ if(due30(d[k])) L.push(['drivers',d,(past(d[k])?'🔴 ':'🟡 ')+n+' · '+d.name,d[k]]); }));
+  (T||[]).forEach(t=>{ if(t.tread!==''&&t.tread!=null&&+t.tread<=4&&t.status!=='Replaced') L.push(['tires',t,'🟡 Low tread · '+t.vehicle+' '+(t.position||''),t.tread+'/32']); });
+  openDlg('<h3>What’s due</h3>'+(L.length?L.map((x,i)=>'<button class="mRow" data-fd="'+i+'"><div class="mL"><b>'+esc(x[2])+'</b></div><div class="mR"><small>'+esc(x[3])+'</small></div></button>').join(''):'<p class="sub">Nothing due in the next 30 days. 🎉</p>')+'<button class="btn ghost full" id="fdX">Close</button>');
+  $('fdX').onclick=closeDlg; for(const b of document.querySelectorAll('#dlg [data-fd]')) b.onclick=()=>{ const x=L[+b.dataset.fd]; modDetail(x[0],x[1]); }; }
+
+
+if(/^localhost:\d+$/.test(location.host)) window.__tcT={get modState(){ return modState; },openMod:k=>openMod(k),sfOpen:()=>sfOpen(),shopReport:()=>shopReport(),fleetReport:()=>fleetReport(),fleetDue:()=>fleetDue(),techBoard:()=>techBoard(),modDetail:(k,r)=>modDetail(k,r),pmStatus:r=>pmStatus(r)};
+
+$('mShop').onclick=()=>{ closeMenu(); sfOpen(); };
+$('sfBack').onclick=()=>{ if(sfCur) sfHome(); else sfClose(); };
+
 }
 
 </script>

@@ -133,6 +133,7 @@ function route_(p, internal) {
       case 'columns': auth_(p, true); out = editColumns_(p, date); break;
       case 'submit': me = auth_(p, true); out = submitDay_(p, date, me); break;
       case 'photo': me = auth_(p, 'editor'); out = sendPhoto_(p, date, me); break;
+      case 'rec': me = auth_(p); out = sfRec_(p, me); break; // Shop & Fleet lists
       default:
         if (/^tc[A-Z]/.test(String(p.action || ''))) { me = auth_(p); out = tcRoute_(p, me); break; }
         throw new Error('Unknown action.');
@@ -909,7 +910,7 @@ const USERS_BOOK_NAME = 'Doc Search Users';
 const SAVED_MARK = '(saved)';
 // Starting admin (only the scrambled password is stored here). Add more admins in the app.
 // Each update to this server code raises this number. Servers linked to the original get it by themselves.
-const SERVER_VERSION_ = 2;
+const SERVER_VERSION_ = 3;
 const FIRST_ADMINS_ = []; // the first admin is made by the app (or the web page) when this server is set up
 const HEAD_ = ['Username', 'Password', 'Role', 'Salt (leave alone)', 'Scrambled password (leave alone)', 'Must change password'];
 
@@ -1449,8 +1450,27 @@ const TC_TABS_ = {
   asks: { tab: 'Clock-ins to OK', cols: ['user', 'what', 'at', 'status', 'where', 'note', 'answeredBy', 'photo'] },
   todos: { tab: 'Tasks', cols: ['user', 'text', 'due', 'status', 'from', 'doneAt'] },
   fixes: { tab: 'Punch fixes', cols: ['user', 'kind', 'inAt', 'outAt', 'note', 'status', 'answeredBy', 'timeId'] },
-  msgs: { tab: 'Messages', cols: ['room', 'text'] }
+  msgs: { tab: 'Messages', cols: ['room', 'text'] },
+  // Shop & Fleet lists
+  ros: { tab: 'Repair orders', cols: ['number', 'customer', 'phone', 'email', 'vehicle', 'vin', 'plate', 'milesIn', 'concern', 'jobs', 'status', 'tech', 'advisor', 'promised', 'hours', 'labor', 'parts', 'partsCost', 'sublet', 'fees', 'discount', 'tax', 'total', 'approval', 'approvedBy', 'declined', 'followUp', 'milesOut', 'paid', 'payWith', 'warranty', 'warrantyStart', 'notes'] },
+  dvi: { tab: 'Digital inspections', cols: ['ro', 'vehicle', 'vin', 'customer', 'phone', 'miles', 'tech', 'date', 'tires', 'brakes', 'fluids', 'lights', 'wipers', 'battery', 'belts', 'suspension', 'exhaust', 'leaks', 'filters', 'body', 'tread', 'pads', 'findings', 'recommend'] },
+  canned: { tab: 'Canned jobs', cols: ['name', 'category', 'hours', 'rate', 'parts', 'partsPrice', 'price', 'note'] },
+  appts: { tab: 'Shop appointments', cols: ['date', 'time', 'customer', 'phone', 'vehicle', 'service', 'wait', 'advisor', 'status', 'source'] },
+  cveh: { tab: 'Customer vehicles', cols: ['vehicle', 'customer', 'phone', 'email', 'vin', 'plate', 'engine', 'miles', 'lastService', 'lastWhat', 'nextDate', 'nextMiles', 'nextWhat', 'oilType', 'tireSize', 'notes'] },
+  matrix: { tab: 'Parts & labor pricing', cols: ['kind', 'from', 'to', 'markup', 'rate', 'name', 'note'] },
+  sublets: { tab: 'Sublets', cols: ['ro', 'vendor', 'work', 'cost', 'price', 'sent', 'back', 'status', 'po'] },
+  repwarr: { tab: 'Repair warranties', cols: ['ro', 'customer', 'vehicle', 'part', 'start', 'months', 'miles', 'startMiles', 'claim', 'vendor', 'status'] },
+  fleet: { tab: 'Fleet vehicles', cols: ['unit', 'vin', 'vehicle', 'plate', 'type', 'status', 'driver', 'group', 'odometer', 'hours', 'fuelType', 'regExp', 'insExp', 'inspExp', 'warrExp', 'bought', 'price', 'loan', 'notes'] },
+  fuel: { tab: 'Fuel log', cols: ['date', 'vehicle', 'odometer', 'gallons', 'total', 'station', 'fuelType', 'full', 'driver', 'card'] },
+  pm: { tab: 'Service schedules', cols: ['vehicle', 'task', 'everyMiles', 'everyMonths', 'everyHours', 'lastDate', 'lastMiles', 'soonMiles', 'who', 'note'] },
+  issues: { tab: 'Vehicle problems', cols: ['vehicle', 'what', 'date', 'reporter', 'priority', 'odometer', 'status', 'wo'] },
+  wos: { tab: 'Work orders', cols: ['number', 'vehicle', 'tasks', 'opened', 'due', 'assigned', 'vendor', 'odometer', 'status', 'labor', 'parts', 'other', 'partsUsed', 'closed', 'invoice'] },
+  tires: { tab: 'Tires', cols: ['vehicle', 'position', 'brand', 'size', 'dot', 'installed', 'installMiles', 'tread', 'pressure', 'cost', 'status'] },
+  drivers: { tab: 'Drivers', cols: ['name', 'phone', 'email', 'license', 'class', 'licExp', 'medExp', 'endorse', 'mvr', 'vehicle', 'notes'] },
+  assign: { tab: 'Vehicle assignments', cols: ['vehicle', 'driver', 'start', 'end', 'startMiles', 'endMiles', 'note'] },
+  vcosts: { tab: 'Vehicle costs', cols: ['vehicle', 'date', 'kind', 'amount', 'vendor', 'note'] }
 };
+const SF_TABS_ = { ros: 1, dvi: 1, canned: 1, appts: 1, cveh: 1, matrix: 1, sublets: 1, repwarr: 1, fleet: 1, fuel: 1, pm: 1, issues: 1, wos: 1, tires: 1, drivers: 1, assign: 1, vcosts: 1 };
 const TC_JSON_ = { breaks: 1, edits: 1, photo: 1 };
 function tcBook_() {
   const props = PropertiesService.getScriptProperties(); let id = props.getProperty('TC_BOOK_ID');
@@ -1478,14 +1498,26 @@ function tcRows_(t) {
     return o;
   }).filter(function (o) { return o.id; });
 }
+
+// Shop & Fleet lists: repair orders, inspections, appointments, fleet, fuel, service schedules, work orders and the rest.
+// Level 1 (time clock only) can't use them; Level 2 and up can add and change; admins can delete.
+function sfRec_(p, me) {
+  const t = String(p.t || ''); if (!SF_TABS_[t]) throw new Error('Unknown list.');
+  if (me.role === 'standard') throw new Error('Your level can’t use Shop & Fleet. Ask an admin.');
+  const op = String(p.op || 'list');
+  if (op === 'list') return { rows: tcRows_(t).map(function (o) { delete o._row; return o; }) };
+  if (op === 'save') { let rec = p.rec; if (typeof rec === 'string') { try { rec = JSON.parse(rec); } catch (e) { rec = {}; } } rec = rec && typeof rec === 'object' ? rec : {}; return { row: tcSave_(t, rec, me, true) }; }
+  if (op === 'delete') { if (!isAdm_(me)) throw new Error('Only an admin can delete.'); tcDel_(t, String(p.id || '')); return {}; }
+  throw new Error('Unknown action.');
+}
 function tcNow_() { return Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm'); }
-function tcSave_(t, rec, me) {
+function tcSave_(t, rec, me, upsert) {
   const T = TC_TABS_[t], sh = tcSheet_(t), lock = LockService.getScriptLock(); lock.waitLock(20000);
   try {
     const rows = tcRows_(t), cur = rec.id ? rows.filter(function (o) { return o.id === rec.id; })[0] : null;
-    if (rec.id && !cur) throw new Error('That was deleted on another phone.');
-    const id = cur ? cur.id : t.charAt(0) + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), now = tcNow_();
-    const vals = [id, now, me.u].concat(T.cols.map(function (c) { const v = rec[c] !== undefined ? rec[c] : (cur ? cur[c] : ''); return TC_JSON_[c] ? JSON.stringify(v || []) : String(v == null ? '' : v).slice(0, 5000); }));
+    if (rec.id && !cur && !upsert) throw new Error('That was deleted on another phone.');
+    const id = cur ? cur.id : (upsert && rec.id) ? String(rec.id).replace(/[^\w-]/g, '').slice(0, 40) : t.charAt(0) + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), now = tcNow_();
+    const vals = [id, now, me.u].concat(T.cols.map(function (c) { const v = rec[c] !== undefined ? rec[c] : (cur ? cur[c] : ''); return TC_JSON_[c] ? JSON.stringify(v || []) : String(v == null ? '' : Array.isArray(v) ? v.join('\n') : v).slice(0, 5000); }));
     const row = cur ? cur._row : sh.getLastRow() + 1;
     sh.getRange(row, 1, 1, vals.length).setNumberFormat('@').setValues([vals]);
     const out = { id: id, updated: now, by: me.u }; T.cols.forEach(function (c, j) { out[c] = TC_JSON_[c] ? JSON.parse(vals[3 + j]) : vals[3 + j]; });
@@ -2493,6 +2525,7 @@ function mirrorQueue_(p, me, out) {
   const o = origin_(); if (!o) return; // kept even while the link is off, so turning it back on brings the original up to date
   const q = {}; Object.keys(p).forEach(function (k) { if (['token', 'key', '__web', '__mirror'].indexOf(k) < 0) q[k] = p[k]; });
   if (p.action === 'tcChat' && !p.text) return;
+  if (p.action === 'rec' && String(p.op || 'list') === 'list') return;
   const item = JSON.stringify({ p: q, u: me.u, rid: out && out.id ? String(out.id) : '' }); if (item.length > 45000) return;
   const sh = mirrorSheet_(); if (sh.getLastRow() > 50000) return; sh.appendRow([Date.now(), item]);
 }
