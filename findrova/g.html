@@ -1,0 +1,37 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Your Findrova gift</title><meta name="theme-color" content="#4f6cff">
+<style>
+body{margin:0;font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:linear-gradient(160deg,#4f6cff,#8b5cf6 55%,#d946ef);min-height:100vh;color:#1b1030}
+main{max-width:460px;margin:0 auto;padding:28px 18px}
+.card{background:#fff;border-radius:22px;padding:22px;box-shadow:0 12px 40px rgba(20,10,60,.3)}
+h1{font-size:26px;margin:0 0 6px}.what{font-size:18px;font-weight:800;color:#6d28d9;margin:6px 0 14px}
+.step{display:flex;gap:12px;align-items:flex-start;margin:16px 0}.n{flex:none;width:30px;height:30px;border-radius:50%;background:#7c3aed;color:#fff;font-weight:800;display:grid;place-items:center}
+a.btn{display:block;text-align:center;padding:14px;border-radius:14px;background:linear-gradient(90deg,#4f6cff,#a855f7);color:#fff;font-weight:800;text-decoration:none;margin-top:8px}
+a.btn.ghost{background:#f1edff;color:#4c1d95}
+small{color:#6b6480}.bad{color:#b91c1c;font-weight:700}
+</style></head><body><main><div class="card">
+<h1>🎁 You got a Findrova gift</h1><div class="what" id="what">Findrova, unlocked</div>
+<div class="step"><div class="n">1</div><div style="flex:1"><b>Get the Findrova app</b><br><small>If it’s already on this phone, skip to step 3.</small><a class="btn" id="get" href="#">Download Findrova for Android</a><small>Your phone may ask to allow installing from your browser. That’s normal for apps not from the Play Store.</small></div></div>
+<div class="step"><div class="n">2</div><div style="flex:1"><b>Set up your business</b><br><small>Open Findrova and answer the first questions: your company, your sign-in, and where your server goes (your own Google Drive or another storage you pick). Your stuff is yours. Nobody else’s server is involved.</small></div></div>
+<div class="step"><div class="n">3</div><div style="flex:1"><b>Your gift turns on by itself</b><br><small>When Findrova opens it finds your gift and unlocks it once your business is set up. If it doesn’t, tap here:</small><a class="btn ghost" id="open" href="#">Open my gift in Findrova</a><small>Or in Findrova go to Settings → Your plan → <b>Scan the gift code</b> and scan the same QR code again.</small></div></div>
+<p id="exp"><small></small></p><p id="ios" style="display:none;background:#fff7ed;border-radius:12px;padding:12px;color:#9a3412"><b>On an iPhone?</b> Findrova is for Android phones right now. Open this page on an Android phone or tablet to get it. Your gift stays good until the date above.</p>
+</div></main>
+<script>
+const code=(location.hash.match(/FRG1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/)||[])[0]||'';
+const NAMES={pro:'Pro',packs:'Files & Offline Packs',multi:'More businesses',people:'People & HR',field:'Field Service',customers:'Customers & Marketing',retail:'Retail & POS',dealer:'Dealer & Auto',extras:'Extras',allin:'All-in-One'};
+if(!code){ document.getElementById('what').innerHTML='<span class="bad">This gift link is missing its code. Scan the QR code again.</span>'; document.getElementById('open').style.display='none'; }
+else { document.getElementById('open').href='findrova://gift?c='+encodeURIComponent(code);
+  try{ const p=code.split('.')[1].replace(/-/g,'+').replace(/_/g,'/'); const g=JSON.parse(decodeURIComponent(escape(atob(p+'==='.slice((p.length+3)%4)))));
+    const what=g.w==='all'?'Everything (Pro, unlimited storages and every extra)':String(g.w).split(',').map(k=>NAMES[k]||k).join(' + ');
+    const len=g.f?'forever':'for '+g.a+' '+(g.a==1?String(g.u).replace(/s$/,''):g.u);
+    document.getElementById('what').textContent=what+', '+len;
+    if(g.x){ const d=new Date(g.x); document.querySelector('#exp small').textContent=(g.x<Date.now()?'This gift ran out on ':'Use it by ')+d.toLocaleDateString()+'.'; }
+  }catch(e){} }
+
+if(/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1)) document.getElementById('ios').style.display='block';
+// the app is in two pieces on this site; they're joined on your phone into one Findrova.apk
+document.getElementById('get').onclick=async e=>{ e.preventDefault(); const b=e.target; b.textContent='Downloading…';
+  try{ if(code&&navigator.clipboard) navigator.clipboard.writeText(location.href).catch(()=>{}); }catch(x){}
+  try{ const parts=[]; for(const n of ['Findrova.apk.part1','Findrova.apk.part2']){ const r=await fetch(n); if(!r.ok) throw 0; parts.push(await r.blob()); }
+    const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob(parts,{type:'application/vnd.android.package-archive'})); a.download='Findrova.apk'; document.body.appendChild(a); a.click(); b.textContent='Downloaded: open Findrova.apk to install'; }
+  catch(x){ b.textContent='Couldn’t download. Try again'; } };
+</script></body></html>
