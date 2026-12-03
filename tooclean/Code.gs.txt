@@ -101,6 +101,7 @@ function route_(p, internal) {
       case 'firstAdmin': out = firstAdmin_(p); break;
       case 'originGet': me = auth_(p, 'master'); out = { origin: originPub_() }; break;
       case 'originSet': me = auth_(p, 'master'); out = { origin: originSet_(p) }; break;
+      case 'driveBackup': me = auth_(p, 'master'); out = driveBackup_(); break;
       case 'driveScan': me = auth_(p, 'master'); out = { files: driveScan_() }; break;
       case 'driveAccess': me = auth_(p, 'master'); out = { access: driveAccess_(), list: DRIVE_CAPS_ }; break;
       case 'driveAccessSet': me = auth_(p, 'master'); out = { access: driveAccessSet_(p) }; break;
@@ -2561,19 +2562,42 @@ const DRIVE_CAPS_ = [
   ['users', 'Add, change and remove people', ['saveUser', 'deleteUser']],
   ['schedule', 'Change schedules, time clock and pay settings', ['tcSaveCfg', 'tcShift', 'tcEdit', 'tcRates']]
 ];
-function driveAccess_() { let a = {}; try { a = JSON.parse(PropertiesService.getScriptProperties().getProperty('DRIVE_ACCESS') || '{}'); } catch (e) {} const out = {}; DRIVE_CAPS_.forEach(function (c) { out[c[0]] = a[c[0]] !== false; }); out.pickUp = a.pickUp !== false; return out; }
-function driveAccessSet_(p) { const cur = driveAccess_(), w = p.access || {}; Object.keys(cur).forEach(function (k) { if (w[k] !== undefined) cur[k] = w[k] === true || w[k] === 'true'; }); PropertiesService.getScriptProperties().setProperty('DRIVE_ACCESS', JSON.stringify(cur)); return cur; }
+function driveAccess_() { let a = {}; try { a = JSON.parse(PropertiesService.getScriptProperties().getProperty('DRIVE_ACCESS') || '{}'); } catch (e) {} const out = {}; DRIVE_CAPS_.forEach(function (c) { out[c[0]] = a[c[0]] !== false; }); out.pickUp = a.pickUp !== false; out.autoBackup = a.autoBackup === true; out.lastBackup = +PropertiesService.getScriptProperties().getProperty('BACKUP_AT') || 0; return out; }
+function driveAccessSet_(p) { const cur = driveAccess_(), w = p.access || {}; delete cur.lastBackup; Object.keys(cur).forEach(function (k) { if (w[k] !== undefined) cur[k] = w[k] === true || w[k] === 'true'; }); PropertiesService.getScriptProperties().setProperty('DRIVE_ACCESS', JSON.stringify(cur)); return cur; }
 function driveGate_(p) {
   const a = String(p.action || ''); if (!a || ['driveAccess', 'driveAccessSet', 'login', 'logout', 'me', 'ping'].indexOf(a) >= 0) return;
   const acc = driveAccess_(), key = a === 'today' && (p.create === '1' || p.create === true) ? 'today:create' : a;
   DRIVE_CAPS_.forEach(function (c) { if (c[2].indexOf(key) >= 0 && acc[c[0]] === false) throw new Error('Your admin turned this off: ' + c[1].toLowerCase() + '.'); });
+  // automatic backup: a full copy of every document, once a day, before the first change
+  if (acc.autoBackup && MIRROR_SKIP_.indexOf(a) < 0 && a !== 'driveBackup') { const day = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd'); if (PropertiesService.getScriptProperties().getProperty('BACKUP_DAY') !== day) { try { driveBackup_(); } catch (e) {} } }
 }
 function canEditHere_(f) { try { const me = Session.getEffectiveUser().getEmail(); if (f.getOwner() && f.getOwner().getEmail() === me) return true; return f.getEditors().some(function (u) { return u.getEmail() === me; }); } catch (e) { return false; } }
 
 // Sheets already in the Drive this server runs in, so Admin 2 can pick which ones the app searches (cars, stock, anything)
 function driveScan_() {
   const skip = {}; ['USERS_ID', 'TC_BOOK_ID', 'TEMPLATE_ID'].forEach(function (k) { const v = PropertiesService.getScriptProperties().getProperty(k); if (v) skip[v] = 1; });
-  const out = [], it = DriveApp.searchFiles("mimeType = 'application/vnd.google-apps.spreadsheet' and trashed = false");
-  while (it.hasNext() && out.length < 150) { const f = it.next(); if (skip[f.getId()]) continue; out.push({ id: f.getId(), name: f.getName(), url: f.getUrl(), updated: f.getLastUpdated().getTime() }); }
+  const out = [];
+  // everything this Google account can open, shared (group) drives included, so documents kept outside the app's own folder can be searched too
+  try { let page = '';
+    do { const q = encodeURIComponent("mimeType = 'application/vnd.google-apps.spreadsheet' and trashed = false");
+      const j = JSON.parse(UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/files?q=' + q + '&corpora=allDrives&includeItemsFromAllDrives=true&supportsAllDrives=true&pageSize=200&fields=nextPageToken,files(id,name,webViewLink,modifiedTime,driveId)' + (page ? '&pageToken=' + page : ''), { headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, muteHttpExceptions: true }).getContentText());
+      (j.files || []).forEach(function (f) { if (!skip[f.id] && out.length < 300) out.push({ id: f.id, name: f.name + (f.driveId ? ' (shared drive)' : ''), url: f.webViewLink || 'https://docs.google.com/spreadsheets/d/' + f.id + '/edit', updated: Date.parse(f.modifiedTime) || 0 }); });
+      page = j.nextPageToken || ''; } while (page && out.length < 300);
+  } catch (e) {}
+  if (!out.length) { const it = DriveApp.searchFiles("mimeType = 'application/vnd.google-apps.spreadsheet' and trashed = false");
+    while (it.hasNext() && out.length < 150) { const f = it.next(); if (skip[f.getId()]) continue; out.push({ id: f.getId(), name: f.getName(), url: f.getUrl(), updated: f.getLastUpdated().getTime() }); } }
   out.sort(function (a, b) { return b.updated - a.updated; }); return out;
+}
+
+// Backup: copies every document the app uses into "Too Clean backups/<date time>" in this Drive. The originals aren't changed.
+function driveBackup_() {
+  const props = PropertiesService.getScriptProperties(), lock = LockService.getScriptLock(); lock.waitLock(30000);
+  try {
+    const stamp = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH.mm'), day = stamp.slice(0, 10);
+    const rootIt = DriveApp.getRootFolder().getFoldersByName('Too Clean backups'), root = rootIt.hasNext() ? rootIt.next() : DriveApp.getRootFolder().createFolder('Too Clean backups');
+    const dest = root.createFolder(stamp), files = moveFiles_().filter(function (f) { return f.id && f.name !== LINK_FILE_; }), start = Date.now(); let n = 0, missed = 0;
+    files.forEach(function (f) { if (Date.now() - start > 240000) { missed++; return; } try { DriveApp.getFileById(f.id).makeCopy(f.name, dest); n++; } catch (e) { missed++; } });
+    props.setProperty('BACKUP_DAY', day); props.setProperty('BACKUP_AT', String(Date.now()));
+    return { copied: n, missed: missed, folder: dest.getUrl(), name: 'Too Clean backups/' + stamp };
+  } finally { lock.releaseLock(); }
 }
