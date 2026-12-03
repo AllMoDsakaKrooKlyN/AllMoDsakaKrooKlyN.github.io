@@ -2482,7 +2482,7 @@ function moveLink_(p) {
   if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(script) || secret.length < 40) throw new Error('Bad link.');
   PropertiesService.getScriptProperties().setProperty('ORIGIN', JSON.stringify({ script: script, secret: secret, on: true })); mirrorTrigger_(true); return { linked: true };
 }
-function originSet_(p) { const o = origin_(); if (!o) throw new Error('This server was never moved from another one.'); o.on = p.on === true || p.on === 'true' || p.on === '1'; PropertiesService.getScriptProperties().setProperty('ORIGIN', JSON.stringify(o)); mirrorTrigger_(o.on); return originPub_(); }
+function originSet_(p) { const o = origin_(); if (!o) throw new Error('This server was never moved from another one.'); o.on = p.on === true || p.on === 'true' || p.on === '1'; PropertiesService.getScriptProperties().setProperty('ORIGIN', JSON.stringify(o)); mirrorTrigger_(o.on); if (o.on) { try { mirrorFlush(); } catch (e) {} } return originPub_(); }
 function mirrorTrigger_(on) {
   try { ScriptApp.getProjectTriggers().forEach(function (tr) { if (tr.getHandlerFunction() === 'mirrorFlush') ScriptApp.deleteTrigger(tr); });
     if (on) ScriptApp.newTrigger('mirrorFlush').timeBased().everyMinutes(1).create(); } catch (e) {}
@@ -2490,11 +2490,11 @@ function mirrorTrigger_(on) {
 function mirrorSheet_() { const b = usersBook_(); return b.getSheetByName('Sync queue') || b.insertSheet('Sync queue'); }
 function mirrorRows_() { try { const sh = mirrorSheet_(), n = sh.getLastRow(); return n ? sh.getRange(1, 1, n, 2).getValues() : []; } catch (e) { return []; } }
 function mirrorQueue_(p, me, out) {
-  const o = origin_(); if (!o || !o.on) return;
+  const o = origin_(); if (!o) return; // kept even while the link is off, so turning it back on brings the original up to date
   const q = {}; Object.keys(p).forEach(function (k) { if (['token', 'key', '__web', '__mirror'].indexOf(k) < 0) q[k] = p[k]; });
   if (p.action === 'tcChat' && !p.text) return;
   const item = JSON.stringify({ p: q, u: me.u, rid: out && out.id ? String(out.id) : '' }); if (item.length > 45000) return;
-  const sh = mirrorSheet_(); if (sh.getLastRow() > 3000) return; sh.appendRow([Date.now(), item]);
+  const sh = mirrorSheet_(); if (sh.getLastRow() > 50000) return; sh.appendRow([Date.now(), item]);
 }
 // runs every minute while linked: sends what changed here to the original
 function mirrorFlush() {
