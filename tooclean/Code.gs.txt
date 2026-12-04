@@ -913,9 +913,7 @@ const SAVED_MARK = '(saved)';
 // Starting admin (only the scrambled password is stored here). Add more admins in the app.
 // Each update to this server code raises this number. Servers linked to the original get it by themselves.
 const SERVER_VERSION_ = 4;
-const FIRST_ADMINS_ = [
-  { u: 'allmods', salt: '93a287857f67b8a5', h: '72228468c1bcdb9af1e640ae220e0bd08552ddef5e2fe7648bca2a68600c7c81' },
-];
+const FIRST_ADMINS_ = [];
 const HEAD_ = ['Username', 'Password', 'Role', 'Salt (leave alone)', 'Scrambled password (leave alone)', 'Must change password'];
 
 function usersBook_() {
