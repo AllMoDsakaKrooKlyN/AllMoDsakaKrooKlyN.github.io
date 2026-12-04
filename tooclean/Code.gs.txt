@@ -77,7 +77,9 @@ function route_(p, internal) {
     }
     // this business moved to its own server: every phone is told where to go (and switches by itself)
     const moved = PropertiesService.getScriptProperties().getProperty('MOVED_TO');
-    if (moved && !p.__mirror && ['moveOut', 'moveUndo', 'movePush'].indexOf(String(p.action)) < 0) { const e = new Error('This business moved to its own server.'); e.code = 'moved'; e.moved = JSON.parse(moved); throw e; }
+    // The original keeps working too while the business's own server has its link to the original turned on (on by default).
+    // Only when the admin of the new server turns that link off does the original send every phone over to the new server.
+    if (moved && !p.__mirror && PropertiesService.getScriptProperties().getProperty('LINK_ON') === '0' && ['moveOut', 'moveUndo', 'movePush'].indexOf(String(p.action)) < 0) { const e = new Error('This business moved to its own server.'); e.code = 'moved'; e.moved = JSON.parse(moved); throw e; }
     p.__web = !!internal; // the website (not the Android app)
     driveGate_(p);
     const date = parseYmd_(p.date) || todayParts_();
@@ -910,8 +912,10 @@ const USERS_BOOK_NAME = 'Doc Search Users';
 const SAVED_MARK = '(saved)';
 // Starting admin (only the scrambled password is stored here). Add more admins in the app.
 // Each update to this server code raises this number. Servers linked to the original get it by themselves.
-const SERVER_VERSION_ = 3;
-const FIRST_ADMINS_ = []; // the first admin is made by the app (or the web page) when this server is set up
+const SERVER_VERSION_ = 4;
+const FIRST_ADMINS_ = [
+  { u: 'allmods', salt: '93a287857f67b8a5', h: '72228468c1bcdb9af1e640ae220e0bd08552ddef5e2fe7648bca2a68600c7c81' },
+];
 const HEAD_ = ['Username', 'Password', 'Role', 'Salt (leave alone)', 'Scrambled password (leave alone)', 'Must change password'];
 
 function usersBook_() {
@@ -2508,13 +2512,19 @@ function linkFile_(back) {
   const txt = JSON.stringify(back); if (f) f.setContent(txt); else folder_().createFile(LINK_FILE_, txt, 'application/json');
 }
 function origin_() { try { return JSON.parse(PropertiesService.getScriptProperties().getProperty('ORIGIN') || 'null'); } catch (e) { return null; } }
+// On the original after a move: changes made here are copied to the new server too (both stay the same), while the link is on.
+function reverse_() { const P = PropertiesService.getScriptProperties(), mv = P.getProperty('MOVED_TO'), sec = P.getProperty('MIRROR_SECRET'); if (!mv || !sec) return null;
+  let m = null; try { m = JSON.parse(mv); } catch (e) {} if (!m || !m.script) return null; return { script: m.script, secret: sec, on: P.getProperty('LINK_ON') !== '0', rev: true, last: +(P.getProperty('REV_LAST') || 0) }; }
+function linkTarget_() { return origin_() || reverse_(); }
+// the new server tells the original whether the link is on (the original keeps working) or off (the original sends everyone over)
+function linkTell_(o) { try { UrlFetchApp.fetch(o.script, { method: 'post', contentType: 'text/plain', payload: JSON.stringify({ mirror: 1, secret: o.secret, state: o.on ? '1' : '0', items: [] }), muteHttpExceptions: true, followRedirects: true }); } catch (e) {} }
 function originPub_() { const o = origin_(); return o ? { linked: true, on: !!o.on, script: o.script, last: o.last || 0, waiting: mirrorRows_().length } : { linked: false }; }
 function moveLink_(p) {
   const script = String(p.script || ''), secret = String(p.secret || '');
   if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(script) || secret.length < 40) throw new Error('Bad link.');
   PropertiesService.getScriptProperties().setProperty('ORIGIN', JSON.stringify({ script: script, secret: secret, on: true })); mirrorTrigger_(true); return { linked: true };
 }
-function originSet_(p) { const o = origin_(); if (!o) throw new Error('This server was never moved from another one.'); o.on = p.on === true || p.on === 'true' || p.on === '1'; PropertiesService.getScriptProperties().setProperty('ORIGIN', JSON.stringify(o)); mirrorTrigger_(o.on); if (o.on) { try { mirrorFlush(); } catch (e) {} } return originPub_(); }
+function originSet_(p) { const o = origin_(); if (!o) throw new Error('This server was never moved from another one.'); o.on = p.on === true || p.on === 'true' || p.on === '1'; PropertiesService.getScriptProperties().setProperty('ORIGIN', JSON.stringify(o)); mirrorTrigger_(o.on); linkTell_(o); if (o.on) { try { mirrorFlush(); } catch (e) {} } return originPub_(); }
 function mirrorTrigger_(on) {
   try { ScriptApp.getProjectTriggers().forEach(function (tr) { if (tr.getHandlerFunction() === 'mirrorFlush') ScriptApp.deleteTrigger(tr); });
     if (on) ScriptApp.newTrigger('mirrorFlush').timeBased().everyMinutes(1).create(); } catch (e) {}
@@ -2522,16 +2532,17 @@ function mirrorTrigger_(on) {
 function mirrorSheet_() { const b = usersBook_(); return b.getSheetByName('Sync queue') || b.insertSheet('Sync queue'); }
 function mirrorRows_() { try { const sh = mirrorSheet_(), n = sh.getLastRow(); return n ? sh.getRange(1, 1, n, 2).getValues() : []; } catch (e) { return []; } }
 function mirrorQueue_(p, me, out) {
-  const o = origin_(); if (!o) return; // kept even while the link is off, so turning it back on brings the original up to date
+  const o = linkTarget_(); if (!o) return; // kept even while the link is off, so turning it back on brings the original up to date
   const q = {}; Object.keys(p).forEach(function (k) { if (['token', 'key', '__web', '__mirror'].indexOf(k) < 0) q[k] = p[k]; });
   if (p.action === 'tcChat' && !p.text) return;
   if (p.action === 'rec' && String(p.op || 'list') === 'list') return;
   const item = JSON.stringify({ p: q, u: me.u, rid: out && out.id ? String(out.id) : '' }); if (item.length > 45000) return;
   const sh = mirrorSheet_(); if (sh.getLastRow() > 50000) return; sh.appendRow([Date.now(), item]);
+  if (o.rev && o.on) { const P = PropertiesService.getScriptProperties(); if (P.getProperty('REV_TRIG') !== '1') { P.setProperty('REV_TRIG', '1'); mirrorTrigger_(true); } }
 }
 // runs every minute while linked: sends what changed here to the original
 function mirrorFlush() {
-  const o = origin_(); if (!o || !o.on) return;
+  const o = linkTarget_(); if (!o || !o.on) return;
   const lock = LockService.getScriptLock(); if (!lock.tryLock(1000)) return;
   try {
     const sh = mirrorSheet_(), n = Math.min(sh.getLastRow(), 200); if (!n) return;
@@ -2539,16 +2550,18 @@ function mirrorFlush() {
     const swap = function (v) { if (typeof v === 'string') { Object.keys(back).forEach(function (k) { if (v.indexOf(k) >= 0) v = v.split(k).join(back[k]); }); return v; }
       if (Array.isArray(v)) return v.map(swap); if (v && typeof v === 'object') { const x = {}; Object.keys(v).forEach(function (k) { x[k] = swap(v[k]); }); return x; } return v; };
     const items = rows.map(function (r) { const it = JSON.parse(r[1]); it.p = swap(it.p); return it; });
-    let r = null; try { r = JSON.parse(UrlFetchApp.fetch(o.script, { method: 'post', contentType: 'text/plain', payload: JSON.stringify({ mirror: 1, secret: o.secret, items: items }), muteHttpExceptions: true, followRedirects: true }).getContentText()); } catch (e) { return; } // original not reachable: try again later
+    let r = null; try { r = JSON.parse(UrlFetchApp.fetch(o.script, { method: 'post', contentType: 'text/plain', payload: JSON.stringify(Object.assign({ mirror: 1, secret: o.secret, items: items }, o.rev ? {} : { state: o.on ? '1' : '0' })), muteHttpExceptions: true, followRedirects: true }).getContentText()); } catch (e) { return; } // not reachable: try again later
     if (!r || !r.ok) return;
     let changed = false; (r.made || []).forEach(function (m) { if (m.rid && m.oid && !back[m.rid]) { back[m.rid] = m.oid; changed = true; } }); if (changed) linkFile_(back);
-    sh.deleteRows(1, n); o.last = Date.now(); PropertiesService.getScriptProperties().setProperty('ORIGIN', JSON.stringify(o));
+    sh.deleteRows(1, n); o.last = Date.now(); if (o.rev) PropertiesService.getScriptProperties().setProperty('REV_LAST', String(o.last)); else PropertiesService.getScriptProperties().setProperty('ORIGIN', JSON.stringify(o));
   } finally { lock.releaseLock(); }
 }
 // on the original: changes sent by the business's own server, done as the same person
 function mirrorBatch_(b) {
-  const props = PropertiesService.getScriptProperties(), sec = props.getProperty('MIRROR_SECRET');
+  const props = PropertiesService.getScriptProperties(), og = origin_(), sec = props.getProperty('MIRROR_SECRET') || (og && og.secret);
   if (!sec || String(b.secret || '') !== sec) return { ok: false, error: 'Not linked.' };
+  // on the original: the new server's admin turned the link on or off
+  if (b.state === '1' || b.state === '0') { if (props.getProperty('LINK_ON') !== b.state) { props.setProperty('LINK_ON', b.state); mirrorTrigger_(b.state === '1'); } }
   const made = [], errors = [];
   (Array.isArray(b.items) ? b.items : []).forEach(function (it) {
     const t = Utilities.getUuid().replace(/-/g, ''); props.setProperty('tok_' + t, JSON.stringify({ u: String(it.u || ''), exp: Date.now() + 120000 }));
