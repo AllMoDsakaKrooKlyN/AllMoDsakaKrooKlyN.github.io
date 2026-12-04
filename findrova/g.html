@@ -28,10 +28,6 @@ else { document.getElementById('open').href='findrova://gift?c='+encodeURICompon
   }catch(e){} }
 
 if(/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1)) document.getElementById('ios').style.display='block';
-// the app is in two pieces on this site; they're joined on your phone into one Findrova.apk
-document.getElementById('get').onclick=async e=>{ e.preventDefault(); const b=e.target; b.textContent='Downloading…';
-  try{ if(code&&navigator.clipboard) navigator.clipboard.writeText(location.href).catch(()=>{}); }catch(x){}
-  try{ const parts=[]; for(const n of ['Findrova.apk.part1','Findrova.apk.part2']){ const r=await fetch(n); if(!r.ok) throw 0; parts.push(await r.blob()); }
-    const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob(parts,{type:'application/vnd.android.package-archive'})); a.download='Findrova.apk'; document.body.appendChild(a); a.click(); b.textContent='Downloaded: open Findrova.apk to install'; }
-  catch(x){ b.textContent='Couldn’t download. Try again'; } };
+document.getElementById('get').href='https://allmodsakakrooklyn.github.io/findrova/Findrova.apk';
+document.getElementById('get').addEventListener('click',()=>{ try{ if(code&&navigator.clipboard) navigator.clipboard.writeText(location.href).catch(()=>{}); }catch(x){} });
 </script></body></html>
