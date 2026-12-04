@@ -1,0 +1,23 @@
+name: Join Findrova APK
+on:
+  push:
+    paths: ['findrova/Findrova.apk.part*']
+permissions:
+  contents: write
+jobs:
+  join:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Join parts
+        run: |
+          cd findrova
+          n=$(cat findrova-apk-count.txt 2>/dev/null || echo 0)
+          have=$(ls Findrova.apk.part[0-9] 2>/dev/null | wc -l)
+          if [ "$have" -lt "$n" ] || [ "$n" = 0 ]; then echo "waiting for parts ($have/$n)"; exit 0; fi
+          cat $(ls Findrova.apk.part[0-9] | sort) > Findrova.apk
+          git rm -q Findrova.apk.part[0-9]
+          git add Findrova.apk
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git commit -m "Join Findrova.apk" && git push
