@@ -22,7 +22,9 @@ function autoDeployCheck() {
     var o = function (method, body) { var x = { method: method, muteHttpExceptions: true, headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() } }; if (body) { x.contentType = 'application/json'; x.payload = JSON.stringify(body); } return x; };
     var res = UrlFetchApp.fetch(api + '/content', o('get'));
     if (res.getResponseCode() !== 200) return note('read failed ' + res.getContentText().slice(0, 200));
-    var files = JSON.parse(res.getContentText()).files.map(function (f) { return { name: f.name, type: f.type, source: f.name === AD_FILE_ ? src : (f.name === 'Index' && f.type === 'HTML' && idx) ? idx : f.source }; });
+    var cur = JSON.parse(res.getContentText()).files, live = (cur.filter(function (f) { return f.name === AD_FILE_; })[0] || {}).source || '';
+    var keep = live.match(/const SETTINGS = \{[\s\S]*?\n\};/); if (keep) src = src.replace(/const SETTINGS = \{[\s\S]*?\n\};/, function () { return keep[0]; }); // this server's own folder and access key stay
+    var files = cur.map(function (f) { return { name: f.name, type: f.type, source: f.name === AD_FILE_ ? src : (f.name === 'Index' && f.type === 'HTML' && idx) ? idx : f.source }; });
     res = UrlFetchApp.fetch(api + '/content', o('put', { files: files }));
     if (res.getResponseCode() !== 200) { props.setProperty('AD_HASH', h); return note('REFUSED (old code still live): ' + res.getContentText().slice(0, 300)); }
     res = UrlFetchApp.fetch(api + '/versions', o('post', { description: 'auto ' + new Date().toISOString() }));
