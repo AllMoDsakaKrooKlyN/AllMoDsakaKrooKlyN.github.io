@@ -30,7 +30,9 @@ function autoDeployCheck() {
     res = UrlFetchApp.fetch(api + '/versions', o('post', { description: 'auto ' + new Date().toISOString() }));
     if (res.getResponseCode() !== 200) return note('version failed ' + res.getContentText().slice(0, 200));
     var v = JSON.parse(res.getContentText()).versionNumber;
-    var dep = AD_DEPLOY_ || (ScriptApp.getService().getUrl().match(/\/s\/([\w-]+)\//) || [])[1]; if (!dep) return note('no live web app found');
+    var dep = AD_DEPLOY_ || props.getProperty('AD_DEPLOY') || ''; // the real web app deployment (never the read-only test one)
+    if (!dep) { var dl = UrlFetchApp.fetch(api + '/deployments', o('get')); if (dl.getResponseCode() === 200) { var ds = (JSON.parse(dl.getContentText()).deployments || []).filter(function (d) { return d.deploymentConfig && d.deploymentConfig.versionNumber && (d.entryPoints || []).some(function (e) { return e.entryPointType === 'WEB_APP'; }); }); if (ds.length) { dep = ds[0].deploymentId; props.setProperty('AD_DEPLOY', dep); } } }
+    if (!dep) return note('no live web app found');
     res = UrlFetchApp.fetch(api + '/deployments/' + dep, o('put', { deploymentConfig: { scriptId: ScriptApp.getScriptId(), versionNumber: v, manifestFileName: 'appsscript', description: 'auto v' + v } }));
     if (res.getResponseCode() !== 200) return note('deploy failed ' + res.getContentText().slice(0, 200));
     props.setProperty('AD_HASH', h);
