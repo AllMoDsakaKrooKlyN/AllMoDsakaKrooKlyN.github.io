@@ -314,6 +314,12 @@ nav.tabs button.on svg{color:var(--accent)}
     <div class="users" id="sUsers"></div>
     <div class="row"><button class="btn" id="sAddUser">Add user</button></div>
   </div>
+  <div class="sec" id="sInvSec">
+    <h2>Supplies tab</h2>
+    <p class="h">Turn <b>Show Supplies</b> off to hide the Supplies tab from everybody, admins too. Your items are kept. Turn it back on any time.</p>
+    <div class="row" style="justify-content:space-between;align-items:center"><span><b>Show Supplies</b></span><button class="btn sm" id="sInvOn">…</button></div>
+    <div class="row" style="justify-content:space-between;align-items:center"><span><b>Everybody else can see it</b><br><small class="sub">Off = only admins and level 2</small></span><button class="btn sm" id="sInvEmp">…</button></div>
+  </div>
   <div class="sec" id="sAppSec">
     <h2>App QR code for new employees</h2>
     <p class="h">One QR code for new hires. It shows at the top of the menu for admins. When someone scans it with their phone camera, <b>Android phones download the app</b> and <b>iPhones open the website</b>. If you change these links later, the QR code stays the same.</p>
@@ -1227,7 +1233,13 @@ function paintSections(){
   let n=$('sNone'); if(!n){ n=document.createElement('div'); n.id='sNone'; n.className='sec'; n.innerHTML='<h2>Nothing to change here</h2><p class="h">The master admin hasn’t turned on any settings for admins.</p>'; $('settings').appendChild(n); }
   n.classList.toggle('hide',!none);
 }
-function renderSettings(){
+
+function invSetPaint(){ const a=$('sInvOn'), b=$('sInvEmp'); if(!a||!b) return; a.textContent=INV.off?'Off':'On'; a.classList.toggle('ghost',INV.off); b.textContent=INV.emp?'On':'Off'; b.classList.toggle('ghost',!INV.emp); b.disabled=INV.off; }
+function invSetWire(){ const a=$('sInvOn'), b=$('sInvEmp'); if(!a||a.dataset.w) return; a.dataset.w=1;
+  a.onclick=()=>busy(a,'…',async()=>{ try{ const j=await api('inv',{op:'off',on:INV.off?'0':'1'},true); INV.off=!!j.off; toast(INV.off?'Supplies are hidden for everybody':'Supplies are showing again'); await invLoad(true); }catch(e){ toast(e.message); } }).then(invSetPaint);
+  b.onclick=()=>busy(b,'…',async()=>{ try{ const j=await api('inv',{op:'emp',on:INV.emp?'0':'1'},true); INV.emp=!!j.emp; toast(INV.emp?'Everybody can see Supplies now':'Only admins and level 2 see Supplies now'); }catch(e){ toast(e.message); } }).then(invSetPaint);
+  invSetPaint(); }
+function renderSettings(){ try{ invSetWire(); invSetPaint(); }catch(e){}
   paintSections();
   for(const sec of document.querySelectorAll('#settings .sec')){ if(sec.dataset.fd) continue; sec.dataset.fd=1; sec.classList.add('fold'); const h=sec.querySelector('h2'); if(h) h.onclick=()=>sec.classList.toggle('fold'); }
   if($('sChat')&&!$('sChat').onclick) $('sChat').onclick=()=>dscSettings();
@@ -1553,7 +1565,7 @@ $('tabInv').onclick=()=>setTab('inv');
 /* ================= Supplies (inventory) =================
    Both admins: add what you keep in stock (name + how many or how much: 12 bottles, 2.5 gallons…), raise or lower it, and decide
    whether everybody else gets this tab. Everybody else (when it's on): see the list and tap "Running low", which buzzes the admins. */
-const INV={ok:false,rows:[],emp:false,t:0,busy:false};
+const INV={ok:false,rows:[],emp:false,off:false,t:0,busy:false};
 (function(){ const st=document.createElement('style'); st.textContent=
   '#tabInv{position:relative}#invBadge{position:absolute;top:2px;right:calc(50% - 22px);min-width:18px;height:18px;border-radius:9px;background:#d93025;color:#fff;font-size:11px;font-weight:700;line-height:18px;padding:0 5px}'+
   '#invView{padding:12px 12px 90px}.invRow{display:flex;align-items:center;gap:10px;background:#fff;border:1px solid var(--line);border-radius:14px;padding:10px 12px;margin:8px 0}.invRow.low{border-color:#f59e0b;background:#fff8e6}'+
@@ -1564,7 +1576,7 @@ const INV={ok:false,rows:[],emp:false,t:0,busy:false};
 const invAdm=()=>!!me&&(me.role==='admin'||me.role==='master'||me.role==='editor'||INV.admin===true);
 function invNav(){ $('tabInv').classList.toggle('hide',!INV.ok); const n=invAdm()?INV.rows.filter(r=>r.low==='yes').length:0; $('invBadge').textContent=n; $('invBadge').classList.toggle('hide',!n); try{ dscNav(); }catch(e){} if(!INV.ok&&tab==='inv') setTab('clock'); }
 async function invLoad(quiet){
-  if(!me) return; try{ const j=await api('inv',{op:'list'}); INV.ok=true; INV.rows=j.rows||[]; INV.emp=!!j.emp; INV.admin=!!j.admin; INV.t=Date.now(); }
+  if(!me) return; try{ const j=await api('inv',{op:'list',v:2}); INV.off=!!j.off; INV.ok=!j.off; INV.rows=j.rows||[]; INV.emp=!!j.emp; INV.admin=!!j.admin; INV.t=Date.now(); try{ invSetPaint(); }catch(e){} }
   catch(e){ if(/turned off|hidden/i.test(e.message)){ INV.ok=false; INV.rows=[]; } else if(!quiet) toast(e.message); }
   invNav(); if(tab==='inv') invRender();
 }
