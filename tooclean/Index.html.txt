@@ -1561,10 +1561,10 @@ const INV={ok:false,rows:[],emp:false,t:0,busy:false};
   '.invBtns{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}.invBtns button{min-width:40px;height:40px;border-radius:12px;border:1px solid var(--line);background:#f3f4f6;font-size:18px;font-weight:800}'+
   '.invLow{color:#b45309;font-size:12.5px;font-weight:600;display:block}.invUnits{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}.invUnits button{border:1px solid var(--line);background:#f3f4f6;border-radius:14px;padding:6px 10px;font-size:13px}';
   document.head.appendChild(st); })();
-const invAdm=()=>!!me&&(me.role==='admin'||me.role==='master');
+const invAdm=()=>!!me&&(me.role==='admin'||me.role==='master'||me.role==='editor'||INV.admin===true);
 function invNav(){ $('tabInv').classList.toggle('hide',!INV.ok); const n=invAdm()?INV.rows.filter(r=>r.low==='yes').length:0; $('invBadge').textContent=n; $('invBadge').classList.toggle('hide',!n); try{ dscNav(); }catch(e){} if(!INV.ok&&tab==='inv') setTab('clock'); }
 async function invLoad(quiet){
-  if(!me) return; try{ const j=await api('inv',{op:'list'}); INV.ok=true; INV.rows=j.rows||[]; INV.emp=!!j.emp; INV.t=Date.now(); }
+  if(!me) return; try{ const j=await api('inv',{op:'list'}); INV.ok=true; INV.rows=j.rows||[]; INV.emp=!!j.emp; INV.admin=!!j.admin; INV.t=Date.now(); }
   catch(e){ if(/turned off|hidden/i.test(e.message)){ INV.ok=false; INV.rows=[]; } else if(!quiet) toast(e.message); }
   invNav(); if(tab==='inv') invRender();
 }

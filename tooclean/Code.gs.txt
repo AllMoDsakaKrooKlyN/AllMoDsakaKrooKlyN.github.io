@@ -913,7 +913,7 @@ const USERS_BOOK_NAME = 'Doc Search Users';
 const SAVED_MARK = '(saved)';
 // Starting admin (only the scrambled password is stored here). Add more admins in the app.
 // Each update to this server code raises this number. Servers linked to the original get it by themselves.
-const SERVER_VERSION_ = 5;
+const SERVER_VERSION_ = 6;
 const FIRST_ADMINS_ = [];
 const HEAD_ = ['Username', 'Password', 'Role', 'Salt (leave alone)', 'Scrambled password (leave alone)', 'Must change password'];
 
@@ -1519,7 +1519,7 @@ function sfRec_(p, me) {
 function invEmp_() { return PropertiesService.getScriptProperties().getProperty('INV_EMP') === '1'; }
 function invNum_(x) { x = +String(x == null ? '' : x).replace(/[^\d.\-]/g, ''); return isFinite(x) ? Math.max(0, Math.round(x * 100) / 100) : 0; }
 function inv_(p, me) {
-  const op = String(p.op || 'list'), adm = isAdm_(me), id = String(p.id || '');
+  const op = String(p.op || 'list'), adm = isAdm_(me) || (!!me && (me.role === 'editor' || me.role === 'level 2')), id = String(p.id || ''); // Supplies: admins and level 2 run it; everybody else only if it's switched on for them
   const rows = function () { return tcRows_('inv').map(function (o) { delete o._row; return o; }); };
   const find = function () { const r = rows().filter(function (o) { return o.id === id; })[0]; if (!r) throw new Error('That item was deleted on another phone.'); return r; };
   if (op === 'emp') { if (!adm) throw new Error('Only an admin can change that.'); PropertiesService.getScriptProperties().setProperty('INV_EMP', String(p.on) === '1' || p.on === true ? '1' : '0'); return { emp: invEmp_() }; }
