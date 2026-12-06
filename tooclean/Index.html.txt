@@ -274,9 +274,11 @@ nav.tabs button.on svg{color:var(--accent)}
   <main id="advView" class="hide"></main>
   <main id="clockView" class="hide"></main>
   <main id="chatView" class="hide"></main>
+  <main id="invView" class="hide"></main>
   <nav class="tabs">
     <button id="tabClock" class="hide"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9 2.5h6"/></svg>Clock</button>
     <button id="tabChat" class="hide"><span id="chatBadge" class="hide">0</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v11H8l-4 4z"/></svg>Messages</button>
+    <button id="tabInv" class="hide"><span id="invBadge" class="hide">0</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 7.5L12 3l8.5 4.5v9L12 21l-8.5-4.5z"/><path d="M3.5 7.5L12 12l8.5-4.5M12 12v9"/></svg>Supplies</button>
     <button id="tabSearch" class="on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg>Search</button>
     <button id="tabToday"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4M9 15h6M12 12.5v5"/></svg>Today</button>
     <button id="tabAdv" class="hide"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 15.5l1.6-4.6A2 2 0 0 1 6.5 9.5h8.6a2 2 0 0 1 1.7 1l2.2 4"/><path d="M3 15.5h17v2.5a1 1 0 0 1-1 1h-1.5M3 15.5V18a1 1 0 0 0 1 1h1.5"/><circle cx="7" cy="18.5" r="1.6"/><circle cx="16.5" cy="18.5" r="1.6"/><circle cx="17.5" cy="5.5" r="2.6"/><path d="M19.4 7.4L21.5 9.5"/></svg>Advanced</button>
@@ -892,7 +894,7 @@ function paintWho(){ try{ $('mAddPhone').classList.toggle('hide',!isAdmin()); }c
   const adv=admin && canSec('rapid') && !!prefs.advUrl; $('tabAdv').classList.toggle('hide',!adv);
   document.querySelector('nav.tabs').classList.toggle('hide',me.role==='standard');
   $('main').classList.toggle('solo',me.role==='standard');
-  try{ dscNav(); }catch(e){}
+  try{ dscNav(); }catch(e){} setTimeout(()=>invLoad(true),1200);
   if((tab==='today'&&!edit)||(tab==='cols'&&!admin)||(tab==='adv'&&!adv)||(tab==='search'&&!admin)) setTab(edit?'today':'clock');
 }
 function startSession(){
@@ -1528,7 +1530,7 @@ function longToday(){ return new Date().toLocaleDateString([], {weekday:'long', 
 /* ================= tabs ================= */
 let tab='search';
 function setTab(t){
-  tab=t; $('tabChat').classList.toggle('on',t==='chat'); $('chatView').classList.toggle('hide',t!=='chat'); if(t==='chat') dscOpen(); $('tabClock').classList.toggle('on',t==='clock'); $('clockView').classList.toggle('hide',t!=='clock'); if(t==='clock') openClockTab(); $('tabSearch').classList.toggle('on',t==='search'); $('tabToday').classList.toggle('on',t==='today'); $('tabCols').classList.toggle('on',t==='cols'); $('tabAdv').classList.toggle('on',t==='adv');
+  tab=t; $('tabInv').classList.toggle('on',t==='inv'); $('invView').classList.toggle('hide',t!=='inv'); if(t==='inv') invOpen(); $('tabChat').classList.toggle('on',t==='chat'); $('chatView').classList.toggle('hide',t!=='chat'); if(t==='chat') dscOpen(); $('tabClock').classList.toggle('on',t==='clock'); $('clockView').classList.toggle('hide',t!=='clock'); if(t==='clock') openClockTab(); $('tabSearch').classList.toggle('on',t==='search'); $('tabToday').classList.toggle('on',t==='today'); $('tabCols').classList.toggle('on',t==='cols'); $('tabAdv').classList.toggle('on',t==='adv');
   $('searchView').classList.toggle('hide',t!=='search'); $('todayView').classList.toggle('hide',t!=='today'); $('colsView').classList.toggle('hide',t!=='cols'); $('advView').classList.toggle('hide',t!=='adv');
   if(t==='adv') renderAdv();
   document.querySelector('.searchWrap').classList.toggle('hide',t!=='search');
@@ -1546,6 +1548,72 @@ $('tabCols').onclick=()=>setTab('cols');
 $('tabAdv').onclick=()=>setTab('adv');
 $('tabClock').onclick=()=>setTab('clock');
 $('tabChat').onclick=()=>setTab('chat');
+$('tabInv').onclick=()=>setTab('inv');
+
+/* ================= Supplies (inventory) =================
+   Both admins: add what you keep in stock (name + how many or how much: 12 bottles, 2.5 gallons…), raise or lower it, and decide
+   whether everybody else gets this tab. Everybody else (when it's on): see the list and tap "Running low", which buzzes the admins. */
+const INV={ok:false,rows:[],emp:false,t:0,busy:false};
+(function(){ const st=document.createElement('style'); st.textContent=
+  '#tabInv{position:relative}#invBadge{position:absolute;top:2px;right:calc(50% - 22px);min-width:18px;height:18px;border-radius:9px;background:#d93025;color:#fff;font-size:11px;font-weight:700;line-height:18px;padding:0 5px}'+
+  '#invView{padding:12px 12px 90px}.invRow{display:flex;align-items:center;gap:10px;background:#fff;border:1px solid var(--line);border-radius:14px;padding:10px 12px;margin:8px 0}.invRow.low{border-color:#f59e0b;background:#fff8e6}'+
+  '.invRow .nm{flex:1;min-width:0}.invRow .nm b{display:block;font-size:15.5px;word-break:break-word}.invRow .nm small{color:var(--muted)}.invAmt{font-size:20px;font-weight:800;white-space:nowrap}.invAmt small{font-size:12px;font-weight:600;color:var(--muted)}'+
+  '.invBtns{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}.invBtns button{min-width:40px;height:40px;border-radius:12px;border:1px solid var(--line);background:#f3f4f6;font-size:18px;font-weight:800}'+
+  '.invLow{color:#b45309;font-size:12.5px;font-weight:600;display:block}.invUnits{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}.invUnits button{border:1px solid var(--line);background:#f3f4f6;border-radius:14px;padding:6px 10px;font-size:13px}';
+  document.head.appendChild(st); })();
+const invAdm=()=>!!me&&(me.role==='admin'||me.role==='master');
+function invNav(){ $('tabInv').classList.toggle('hide',!INV.ok); const n=invAdm()?INV.rows.filter(r=>r.low==='yes').length:0; $('invBadge').textContent=n; $('invBadge').classList.toggle('hide',!n); try{ dscNav(); }catch(e){} if(!INV.ok&&tab==='inv') setTab('clock'); }
+async function invLoad(quiet){
+  if(!me) return; try{ const j=await api('inv',{op:'list'}); INV.ok=true; INV.rows=j.rows||[]; INV.emp=!!j.emp; INV.t=Date.now(); }
+  catch(e){ if(/turned off|hidden/i.test(e.message)){ INV.ok=false; INV.rows=[]; } else if(!quiet) toast(e.message); }
+  invNav(); if(tab==='inv') invRender();
+}
+function invOpen(){ invRender(); invLoad(true); }
+const invFmt=x=>{ const n=+x||0; return (Math.round(n*100)/100).toLocaleString(); };
+function invRender(){
+  const v=$('invView'); if(!v) return; const adm=invAdm();
+  const R=INV.rows.slice().sort((a,b)=>((b.low==='yes')-(a.low==='yes'))||String(a.name).localeCompare(String(b.name)));
+  v.innerHTML='<h2 style="margin:4px 4px 2px">📦 Supplies</h2>'+
+    (adm?'<div class="tcCard"><div class="tcRow" style="display:flex;align-items:center;justify-content:space-between;gap:10px;text-align:left"><span style="text-align:left"><b>Everybody else can see this tab</b><br><small class="sub">They can only tap “Running low”. That sends both admins an alert.</small></span><button class="btn '+(INV.emp?'':'ghost ')+'sm" id="invEmp">'+(INV.emp?'On':'Off')+'</button></div></div><button class="btn wide" id="invAdd">➕ Add an item</button>':'<p class="sub" style="margin:0 4px 8px">If something is running out, tap <b>Running low</b> and the admins get an alert.</p>')+
+    (R.length?R.map(r=>'<div class="invRow'+(r.low==='yes'?' low':'')+'" data-iv="'+esc(r.id)+'"><div class="nm"><b>'+esc(r.name)+'</b>'+(r.note?'<small>'+esc(r.note)+'</small>':'')+
+      (r.low==='yes'?'<span class="invLow">⚠️ Running low · '+esc(r.lowBy||'someone')+(r.lowAt?' · '+esc(String(r.lowAt).slice(5).replace('-','/')):'')+'</span>':'')+'</div>'+
+      '<div class="invAmt">'+invFmt(r.amount)+(r.unit?' <small>'+esc(r.unit)+'</small>':'')+'</div>'+
+      (adm?'<div class="invBtns"><button data-im="'+esc(r.id)+'" aria-label="Less">−</button><button data-ip="'+esc(r.id)+'" aria-label="More">+</button><button data-ie="'+esc(r.id)+'" aria-label="Edit">✏️</button>'+(r.low==='yes'?'<button data-ic="'+esc(r.id)+'" aria-label="Clear running low" title="Got more">✅</button>':'')+'</div>'
+        :'<div class="invBtns">'+(r.low==='yes'?'<span class="sub" style="font-size:12.5px">✓ Admins told</span>':'<button class="btn ghost sm" data-il="'+esc(r.id)+'" style="min-width:auto;font-size:13px;height:auto;padding:8px 10px">⚠️ Running low</button>')+'</div>')+'</div>').join('')
+      :'<p class="sub" style="text-align:center;margin:24px 0">'+(adm?'Nothing here yet. Tap <b>Add an item</b> to start your supply list.':'No supplies on the list yet.')+'</p>');
+  const put=row=>{ const i=INV.rows.findIndex(x=>x.id===row.id); if(i>=0) INV.rows[i]=Object.assign({},INV.rows[i],row); else INV.rows.push(row); invNav(); invRender(); };
+  const call=(b,params,done)=>busy(b,'…',async()=>{ try{ const j=await api('inv',params,true); done(j); }catch(e){ toast(e.message); } });
+  if($('invEmp')) $('invEmp').onclick=()=>call($('invEmp'),{op:'emp',on:INV.emp?'0':'1'},j=>{ INV.emp=!!j.emp; toast(INV.emp?'Everybody can see Supplies now':'Only admins see Supplies now'); invRender(); });
+  if($('invAdd')) $('invAdd').onclick=()=>invEdit(null);
+  for(const b of v.querySelectorAll('[data-im],[data-ip]')) b.onclick=()=>{ const id=b.dataset.im||b.dataset.ip, r=INV.rows.find(x=>x.id===id); invStep(r,b.dataset.ip?1:-1); };
+  for(const b of v.querySelectorAll('[data-ie]')) b.onclick=()=>invEdit(INV.rows.find(x=>x.id===b.dataset.ie));
+  for(const b of v.querySelectorAll('[data-ic]')) b.onclick=()=>call(b,{op:'clear',id:b.dataset.ic},j=>{ put(j.row); toast('Marked as stocked'); });
+  for(const b of v.querySelectorAll('[data-il]')) b.onclick=()=>call(b,{op:'low',id:b.dataset.il},j=>{ put(j.row); toast('The admins got an alert. Thanks!'); });
+}
+// + or −: change by 1, or by any amount (2.5 gallons, a whole case…)
+function invStep(r,dir){
+  if(!r) return; const nm=esc(r.name), u=r.unit?' '+esc(r.unit):'';
+  openDlg('<h3>'+(dir>0?'Add to ':'Take from ')+nm+'</h3><p class="sub">Now: <b>'+invFmt(r.amount)+u+'</b></p><div class="invUnits">'+[1,2,5,10,0.5,0.25].map(n=>'<button type="button" data-q="'+n+'">'+(dir>0?'+':'−')+n+u+'</button>').join('')+'</div>'+
+    '<label class="f">Or type how much</label><input id="invQ" type="number" step="any" min="0" inputmode="decimal" placeholder="Amount"><div class="row"><button class="btn ghost" id="invQx">Cancel</button><button class="btn" id="invQok">'+(dir>0?'Add':'Take')+'</button></div>');
+  const go=q=>{ q=+q; if(!(q>0)){ toast('Type how much'); return; } busy($('invQok'),'…',async()=>{ try{ const j=await api('inv',{op:'adjust',id:r.id,delta:dir*q},true); closeDlg(); const i=INV.rows.findIndex(x=>x.id===r.id); if(i>=0) INV.rows[i]=Object.assign({},INV.rows[i],j.row); invNav(); invRender(); }catch(e){ toast(e.message); } }); };
+  for(const b of document.querySelectorAll('#dlg [data-q]')) b.onclick=()=>go(b.dataset.q);
+  $('invQok').onclick=()=>go($('invQ').value); $('invQx').onclick=closeDlg;
+}
+function invEdit(r){
+  const units=['pcs','bottles','gallons','quarts','oz','liters','boxes','cases','rolls','%'];
+  openDlg('<h3>'+(r?'Edit item':'Add an item')+'</h3><label class="f">What is it?</label><input id="invN" maxlength="80" placeholder="Like tire shine, microfiber towels…" value="'+esc(r?r.name:'')+'">'+
+    '<label class="f">How many or how much is there?</label><input id="invA" type="number" step="any" min="0" inputmode="decimal" placeholder="Like 12 or 2.5" value="'+esc(r?invFmt(r.amount).replace(/,/g,''):'')+'">'+
+    '<label class="f">Counted in</label><input id="invU" maxlength="30" placeholder="bottles, gallons…" value="'+esc(r?r.unit||'':'')+'"><div class="invUnits">'+units.map(x=>'<button type="button" data-u="'+x+'">'+x+'</button>').join('')+'</div>'+
+    '<label class="f">Note (optional)</label><input id="invNo" maxlength="300" placeholder="Where it’s kept, who to order from…" value="'+esc(r?r.note||'':'')+'">'+
+    '<div class="row">'+(r?'<button class="btn ghost" id="invDel" style="color:#d93025">Delete</button>':'')+'<button class="btn ghost" id="invX">Cancel</button><button class="btn" id="invOk">Save</button></div>');
+  for(const b of document.querySelectorAll('#dlg [data-u]')) b.onclick=()=>{ $('invU').value=b.dataset.u; };
+  $('invX').onclick=closeDlg;
+  $('invOk').onclick=()=>busy($('invOk'),'Saving…',async()=>{ const rec={name:$('invN').value.trim(),amount:$('invA').value,unit:$('invU').value.trim(),note:$('invNo').value.trim()}; if(r) rec.id=r.id;
+    if(!rec.name){ toast('Type what the item is'); return; } try{ const j=await api('inv',{op:'save',rec:JSON.stringify(rec)},true); closeDlg(); const i=INV.rows.findIndex(x=>x.id===j.row.id); if(i>=0) INV.rows[i]=j.row; else INV.rows.push(j.row); invNav(); invRender(); toast('Saved'); }catch(e){ toast(e.message); } });
+  if($('invDel')) $('invDel').onclick=()=>{ const d=$('invDel'); if(!d.dataset.sure){ d.dataset.sure=1; d.textContent='Tap again to delete'; return; } busy(d,'…',async()=>{ try{ await api('inv',{op:'delete',id:r.id},true); closeDlg(); INV.rows=INV.rows.filter(x=>x.id!==r.id); invNav(); invRender(); }catch(e){ toast(e.message); } }); };
+}
+setInterval(()=>{ if(!session||document.hidden) return; if(tab==='inv'||(invAdm()&&Date.now()-INV.t>120000)) invLoad(true); },60000);
+if(location.hostname==='localhost') window.__tcInvTest={ invLoad, setTab, INV, setMe:(m)=>{ me=m; session={token:'t',user:m}; }, setApi:f=>{ api=f; } };
 
 /* ================= advanced search (another website) ================= */
 function advLink(q){
@@ -2285,7 +2353,7 @@ function dscSeen(room){ return store.get('dsSeen_'+room)||''; }
 function dscUnread(d){ d=d||DSC.data; if(!d) return []; const L=[]; if(d.team&&d.team.by!==me.u&&d.team.id!==dscSeen('team')) L.push('team'); for(const x of d.dms||[]) if(x.last&&x.last.by!==me.u&&x.last.id!==dscSeen(x.room)) L.push(x.room); return L; }
 function dscNav(){
   const on=dscOn(); $('tabChat').classList.toggle('hide',!on);
-  if(me&&me.role==='standard'){ document.querySelector('nav.tabs').classList.toggle('hide',!on); $('main').classList.toggle('solo',!on); }
+  if(me&&me.role==='standard'){ const nav=on||INV.ok; document.querySelector('nav.tabs').classList.toggle('hide',!nav); $('main').classList.toggle('solo',!nav); }
   if(!on&&tab==='chat') setTab('clock');
 }
 async function dscLoad(){

@@ -1,0 +1,44 @@
+// Too Clean AutoDeploy: every 5 minutes, check the update page for new server code (Code + Index). If it changed, save it into this
+// project's "Code" file, make a new version, and point the live web app at it (the web app URL stays the same).
+// A push with a syntax error is refused by Google, and the old code keeps running.
+// Results: Script Properties AD_LAST (and ?op=adStat on the web app).
+var AD_SRC_ = 'https://allmodsakakrooklyn.github.io/tooclean/Code.gs.txt';
+var AD_IDX_ = 'https://allmodsakakrooklyn.github.io/tooclean/Index.html.txt';
+var AD_FILE_ = 'Code';
+var AD_DEPLOY_ = ''; // filled in by itself: the live web app's deployment
+
+function autoDeployCheck() {
+  var props = PropertiesService.getScriptProperties();
+  var note = function (s) { props.setProperty('AD_LAST', new Date().toISOString() + ' ' + s); return s; };
+  try {
+    var r = UrlFetchApp.fetch(AD_SRC_ + '?t=' + Date.now(), { muteHttpExceptions: true, headers: { 'Cache-Control': 'no-cache' } });
+    if (r.getResponseCode() !== 200) return note('github ' + r.getResponseCode());
+    var src = r.getContentText(), ri = UrlFetchApp.fetch(AD_IDX_ + '?t=' + Date.now(), { muteHttpExceptions: true, headers: { 'Cache-Control': 'no-cache' } }), idx = ri.getResponseCode() === 200 ? ri.getContentText() : '';
+    if (idx && idx.indexOf('<html') < 0 && idx.indexOf('<!DOCTYPE') < 0) idx = '';
+    if (src.length < 500 || src.indexOf('function doGet') < 0) return note('skipped: file looks wrong');
+    var h = Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, src + '\n<<idx>>\n' + idx, Utilities.Charset.UTF_8));
+    if (props.getProperty('AD_HASH') === h) return 'same';
+    var api = 'https://script.googleapis.com/v1/projects/' + ScriptApp.getScriptId();
+    var o = function (method, body) { var x = { method: method, muteHttpExceptions: true, headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() } }; if (body) { x.contentType = 'application/json'; x.payload = JSON.stringify(body); } return x; };
+    var res = UrlFetchApp.fetch(api + '/content', o('get'));
+    if (res.getResponseCode() !== 200) return note('read failed ' + res.getContentText().slice(0, 200));
+    var files = JSON.parse(res.getContentText()).files.map(function (f) { return { name: f.name, type: f.type, source: f.name === AD_FILE_ ? src : (f.name === 'Index' && f.type === 'HTML' && idx) ? idx : f.source }; });
+    res = UrlFetchApp.fetch(api + '/content', o('put', { files: files }));
+    if (res.getResponseCode() !== 200) { props.setProperty('AD_HASH', h); return note('REFUSED (old code still live): ' + res.getContentText().slice(0, 300)); }
+    res = UrlFetchApp.fetch(api + '/versions', o('post', { description: 'auto ' + new Date().toISOString() }));
+    if (res.getResponseCode() !== 200) return note('version failed ' + res.getContentText().slice(0, 200));
+    var v = JSON.parse(res.getContentText()).versionNumber;
+    var dep = AD_DEPLOY_ || (ScriptApp.getService().getUrl().match(/\/s\/([\w-]+)\//) || [])[1]; if (!dep) return note('no live web app found');
+    res = UrlFetchApp.fetch(api + '/deployments/' + dep, o('put', { deploymentConfig: { scriptId: ScriptApp.getScriptId(), versionNumber: v, manifestFileName: 'appsscript', description: 'auto v' + v } }));
+    if (res.getResponseCode() !== 200) return note('deploy failed ' + res.getContentText().slice(0, 200));
+    props.setProperty('AD_HASH', h);
+    return note('LIVE version ' + v);
+  } catch (e) { return note('error ' + e); }
+}
+
+// Run once by hand: starts the 5-minute check and runs it now.
+function autoDeployInstall() {
+  ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'autoDeployCheck') ScriptApp.deleteTrigger(t); });
+  ScriptApp.newTrigger('autoDeployCheck').timeBased().everyMinutes(5).create();
+  Logger.log(autoDeployCheck() + ' | ' + PropertiesService.getScriptProperties().getProperty('AD_LAST'));
+}

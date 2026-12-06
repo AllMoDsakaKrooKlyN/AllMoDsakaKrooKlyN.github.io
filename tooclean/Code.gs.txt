@@ -136,6 +136,7 @@ function route_(p, internal) {
       case 'submit': me = auth_(p, true); out = submitDay_(p, date, me); break;
       case 'photo': me = auth_(p, 'editor'); out = sendPhoto_(p, date, me); break;
       case 'rec': me = auth_(p); out = sfRec_(p, me); break; // Shop & Fleet lists
+      case 'inv': me = auth_(p); out = inv_(p, me); break; // Supplies: admins keep the count, employees can say something's running low
       default:
         if (/^tc[A-Z]/.test(String(p.action || ''))) { me = auth_(p); out = tcRoute_(p, me); break; }
         throw new Error('Unknown action.');
@@ -912,7 +913,7 @@ const USERS_BOOK_NAME = 'Doc Search Users';
 const SAVED_MARK = '(saved)';
 // Starting admin (only the scrambled password is stored here). Add more admins in the app.
 // Each update to this server code raises this number. Servers linked to the original get it by themselves.
-const SERVER_VERSION_ = 4;
+const SERVER_VERSION_ = 5;
 const FIRST_ADMINS_ = [];
 const HEAD_ = ['Username', 'Password', 'Role', 'Salt (leave alone)', 'Scrambled password (leave alone)', 'Must change password'];
 
@@ -1453,6 +1454,7 @@ const TC_TABS_ = {
   todos: { tab: 'Tasks', cols: ['user', 'text', 'due', 'status', 'from', 'doneAt'] },
   fixes: { tab: 'Punch fixes', cols: ['user', 'kind', 'inAt', 'outAt', 'note', 'status', 'answeredBy', 'timeId'] },
   msgs: { tab: 'Messages', cols: ['room', 'text'] },
+  inv: { tab: 'Supplies', cols: ['name', 'amount', 'unit', 'low', 'lowBy', 'lowAt', 'note'] },
   // Shop & Fleet lists
   ros: { tab: 'Repair orders', cols: ['number', 'customer', 'phone', 'email', 'vehicle', 'vin', 'plate', 'milesIn', 'concern', 'jobs', 'status', 'tech', 'advisor', 'promised', 'hours', 'labor', 'parts', 'partsCost', 'sublet', 'fees', 'discount', 'tax', 'total', 'approval', 'approvedBy', 'declined', 'followUp', 'milesOut', 'paid', 'payWith', 'warranty', 'warrantyStart', 'notes'] },
   dvi: { tab: 'Digital inspections', cols: ['ro', 'vehicle', 'vin', 'customer', 'phone', 'miles', 'tech', 'date', 'tires', 'brakes', 'fluids', 'lights', 'wipers', 'battery', 'belts', 'suspension', 'exhaust', 'leaks', 'filters', 'body', 'tread', 'pads', 'findings', 'recommend'] },
@@ -1510,6 +1512,33 @@ function sfRec_(p, me) {
   if (op === 'list') return { rows: tcRows_(t).map(function (o) { delete o._row; return o; }) };
   if (op === 'save') { let rec = p.rec; if (typeof rec === 'string') { try { rec = JSON.parse(rec); } catch (e) { rec = {}; } } rec = rec && typeof rec === 'object' ? rec : {}; return { row: tcSave_(t, rec, me, true) }; }
   if (op === 'delete') { if (!isAdm_(me)) throw new Error('Only an admin can delete.'); tcDel_(t, String(p.id || '')); return {}; }
+  throw new Error('Unknown action.');
+}
+// Supplies (inventory): both admins add items with how many or how much is left (2.5 gallons, 12 bottles…) and raise or lower it.
+// If an admin turns it on, everyone else gets the Supplies tab too, where they can only tap "Running low" (it buzzes the admins).
+function invEmp_() { return PropertiesService.getScriptProperties().getProperty('INV_EMP') === '1'; }
+function invNum_(x) { x = +String(x == null ? '' : x).replace(/[^\d.\-]/g, ''); return isFinite(x) ? Math.max(0, Math.round(x * 100) / 100) : 0; }
+function inv_(p, me) {
+  const op = String(p.op || 'list'), adm = isAdm_(me), id = String(p.id || '');
+  const rows = function () { return tcRows_('inv').map(function (o) { delete o._row; return o; }); };
+  const find = function () { const r = rows().filter(function (o) { return o.id === id; })[0]; if (!r) throw new Error('That item was deleted on another phone.'); return r; };
+  if (op === 'emp') { if (!adm) throw new Error('Only an admin can change that.'); PropertiesService.getScriptProperties().setProperty('INV_EMP', String(p.on) === '1' || p.on === true ? '1' : '0'); return { emp: invEmp_() }; }
+  if (!adm && !invEmp_()) throw new Error('Supplies are turned off. Ask an admin.');
+  if (op === 'list') return { rows: rows(), emp: invEmp_(), admin: adm };
+  if (op === 'low') { const r = find(); if (r.low === 'yes') return { row: r };
+    const out = tcSave_('inv', { id: id, low: 'yes', lowBy: me.u, lowAt: tcNow_() }, me);
+    try { tcPushAdmins_('⚠️ Running low: ' + r.name, me.u + ' says ' + r.name + ' is running out (' + r.amount + (r.unit ? ' ' + r.unit : '') + ' left).'); } catch (e) {}
+    return { row: out }; }
+  if (!adm) throw new Error('Only an admin can change supplies.');
+  if (op === 'save') { let rec = p.rec; if (typeof rec === 'string') { try { rec = JSON.parse(rec); } catch (e) { rec = {}; } } rec = rec && typeof rec === 'object' ? rec : {};
+    const name = String(rec.name || '').replace(/[<>]/g, '').trim().slice(0, 80); if (!name) throw new Error('Type what the item is.');
+    const o = { name: name, amount: invNum_(rec.amount), unit: String(rec.unit || '').replace(/[<>]/g, '').trim().slice(0, 30), note: String(rec.note || '').replace(/[<>]/g, '').trim().slice(0, 300) };
+    if (rec.id) { o.id = String(rec.id); const cur = rows().filter(function (x) { return x.id === o.id; })[0]; if (cur && invNum_(cur.amount) < o.amount) { o.low = ''; o.lowBy = ''; o.lowAt = ''; } }
+    else { o.low = ''; o.lowBy = ''; o.lowAt = ''; }
+    return { row: tcSave_('inv', o, me) }; }
+  if (op === 'adjust') { const r = find(), d = +p.delta || 0, o = { id: id, amount: invNum_(invNum_(r.amount) + d) }; if (d > 0) { o.low = ''; o.lowBy = ''; o.lowAt = ''; } return { row: tcSave_('inv', o, me) }; }
+  if (op === 'clear') { find(); return { row: tcSave_('inv', { id: id, low: '', lowBy: '', lowAt: '' }, me) }; }
+  if (op === 'delete') { tcDel_('inv', id); return {}; }
   throw new Error('Unknown action.');
 }
 function tcNow_() { return Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm'); }
@@ -2338,7 +2367,7 @@ function appUpdate_() {
   let a = {}; try { a = appApk_(); } catch (e) {}
   if (!a.id) return { id: '' };
   const m = String(a.file || '').match(/[-_ ]v(\d+)\b/i);
-  return { id: a.id, ver: m ? +m[1] : 0, created: a.created || 0, url: 'https://drive.google.com/uc?export=download&id=' + a.id };
+  return { id: a.id, ver: m ? +m[1] : 0, created: a.created || 0, url: 'https://drive.usercontent.google.com/download?id=' + a.id + '&export=download&confirm=t' }; // the direct file host, past Drive's 'can't scan / are you sure' page, so phones get the .apk itself
 }
 function appOwn_(link) { try { const m = String(link || '').match(/[-\w]{25,}/); return !!m && JSON.parse(PropertiesService.getScriptProperties().getProperty('APP_COPIED') || '[]').indexOf(m[0]) >= 0; } catch (e) { return false; } }
 function appGo_() { return ScriptApp.getService().getUrl() + '?get=app'; }
@@ -2360,7 +2389,7 @@ function appPage_() {
   // A saved link to a TooClean-Company app in this Drive uses the server's own copy, so it keeps working after a handover.
   const own = appOwn_(a.android);
   // The server's own copy comes first; the saved link is only used when the server has no copy.
-  const and = apk.id ? 'https://drive.google.com/uc?export=download&id=' + apk.id : a.android ? appDirect_(a.android) : '';
+  const and = apk.id ? 'https://drive.usercontent.google.com/download?id=' + apk.id + '&export=download&confirm=t' : a.android ? appDirect_(a.android) : '';
   const h = function (x) { return String(x).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); };
   const html = '<!doctype html><meta charset="utf-8"><style>body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;text-align:center;padding:28px 18px;background:#f4f6f8;color:#123}' +
     'h2{margin:6px 0 4px}p{color:#456;max-width:360px;margin:8px auto}a.b{display:block;margin:14px auto;max-width:330px;padding:16px;border-radius:14px;color:#fff;text-decoration:none;font-weight:700;font-size:18px}' +
@@ -2534,6 +2563,7 @@ function mirrorQueue_(p, me, out) {
   const q = {}; Object.keys(p).forEach(function (k) { if (['token', 'key', '__web', '__mirror'].indexOf(k) < 0) q[k] = p[k]; });
   if (p.action === 'tcChat' && !p.text) return;
   if (p.action === 'rec' && String(p.op || 'list') === 'list') return;
+  if (p.action === 'inv' && String(p.op || 'list') === 'list') return;
   const item = JSON.stringify({ p: q, u: me.u, rid: out && out.id ? String(out.id) : '' }); if (item.length > 45000) return;
   const sh = mirrorSheet_(); if (sh.getLastRow() > 50000) return; sh.appendRow([Date.now(), item]);
   if (o.rev && o.on) { const P = PropertiesService.getScriptProperties(); if (P.getProperty('REV_TRIG') !== '1') { P.setProperty('REV_TRIG', '1'); mirrorTrigger_(true); } }
