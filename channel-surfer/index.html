@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Channel Surfer</title>
+<meta name="claude:search" content="Channel Surfer, a 3D street fighting game for phones and computers. Pick one of six fighters, punch, kick, block and throw energy on a rainy city block, land hits on the beat of the music, and beat the arcade ladder or a friend in a live online match. Versus fighter, beat 'em up, touch controls.">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#07060d"><link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-192.png"><meta name="mobile-web-app-capable" content="yes">
+<script>addEventListener("beforeinstallprompt",e=>{e.preventDefault();window.csInstall=e;dispatchEvent(new Event("cs-install"))})</script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anton&family=Barlow+Condensed:wght@500;700&display=swap">
+<style>
+:root{color-scheme:dark;--gold:#e2ac52;--ink:#07060d;--l:env(safe-area-inset-left,0px);--r:env(safe-area-inset-right,0px);--t:env(safe-area-inset-top,0px);--b:env(safe-area-inset-bottom,0px)}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--ink);color:#f3eee4;font:500 18px/1.35 "Barlow Condensed",system-ui,sans-serif;overscroll-behavior:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+h1,h2,.f,button{font-family:Anton,Impact,sans-serif;font-weight:400;line-height:1.05}
+h2{font-size:clamp(28px,6vmin,46px);margin:0}
+button{color:#fff;background:#1b1420;border:2px solid var(--gold);border-radius:4px;font-size:22px;min-height:52px;padding:8px 22px;cursor:pointer;touch-action:manipulation}
+button.go{background:linear-gradient(#f0c878,#a86a1e);color:#1a0d04;border-color:#ffe2a0}
+button:focus-visible{outline:3px solid #fff;outline-offset:2px}button:active{transform:scale(.97)}button[disabled]{opacity:.5}
+#stage{position:fixed;left:0;right:0;top:0;height:100%}
+#stage canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+.scr{position:fixed;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:calc(12px + var(--t)) calc(18px + var(--r)) calc(14px + var(--b)) calc(18px + var(--l));text-align:center;z-index:20}
+.scr.on{display:flex}[hidden]{display:none!important}
+.dim{background:rgba(6,4,12,.80)}
+</style></head><body>
+<div id="stage"><canvas id="gl"></canvas><canvas id="fx"></canvas></div>
+
+<style>
+#title{justify-content:flex-end;background:linear-gradient(rgba(7,6,13,.15),rgba(7,6,13,.10) 45%,rgba(7,6,13,.88))}
+#title img{width:min(78vw,96vh,620px);margin:auto auto 0;filter:drop-shadow(0 8px 24px #000)}
+@media(orientation:portrait){#title img{margin:9vh auto auto;width:min(92vw,560px)}#title{background:linear-gradient(rgba(7,6,13,.75),rgba(7,6,13,.2) 50%,rgba(7,6,13,.9))}}
+#menu{display:none;gap:10px;flex-wrap:wrap;justify-content:center}#menu.on{display:flex}
+#ver{font-size:14px;color:#a79fae}#lbF{gap:12px}#lbF button{min-height:44px;font-size:18px;padding:4px 14px}
+#load{font-size:20px;min-height:30px}
+</style>
+<section id="title" class="scr on"><img src="logo.webp" alt="Rakeeb Wize Channel Surfer">
+<div id="load" role="status">Loading the block…</div>
+<div id="menu"><button class="go" id="bArc">Fight</button><button id="bNet">Play online</button><button id="bHow">How to play</button><button id="bSet">Settings</button><a class="bt" id="bApp" target="_blank" rel="noopener" hidden>Download app</a><claude-share></claude-share></div><small id="ver">Version 8</small></section>
+
+<style>
+a.bt{font:400 22px/1.05 Anton,Impact,sans-serif;display:inline-flex;align-items:center;justify-content:center;color:#fff;background:#1b1420;border:2px solid #7fe3ff;border-radius:4px;min-height:52px;padding:8px 22px;text-decoration:none}a.bt:active{transform:scale(.97)}
+#get{background:rgba(6,4,12,.9)}#get p{margin:0;max-width:30em}#get ol{margin:0;padding-left:1.4em;text-align:left;font-size:21px;line-height:1.5}#get b{color:#ffd98a}#get img{width:min(22vmin,96px);border-radius:22%}
+</style>
+<section id="get" class="scr"><img src="icon-192.png" alt=""><h2>Get the app</h2><p id="gM" role="status"></p><ol id="gOl"></ol><div class="row"><button class="go" id="gIn" hidden>Install</button><a class="bt" id="gCh" hidden>Open in Chrome</a><button id="bGetX">Back</button></div></section>
+
+<style>
+#grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;width:min(100%,880px)}
+#grid button{padding:0;overflow:hidden;position:relative;aspect-ratio:.86;background:radial-gradient(circle at 50% 35%,var(--c1),var(--c2) 55%,#050306);border:3px solid #6b4a20}
+#grid img{width:100%;height:100%;object-fit:cover;display:block}
+#grid span{position:absolute;left:0;right:0;bottom:0;padding:14px 2px 4px;font-size:clamp(13px,2.6vmin,19px);background:linear-gradient(transparent,#000)}
+#grid button[aria-pressed=true]{border-color:#5ac8ff;box-shadow:0 0 22px #5ac8ff}
+#bio{min-height:26px;font-size:19px}
+@media(orientation:portrait){#grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+</style>
+<section id="select" class="scr dim"><h2>Choose your fighter</h2><div id="grid"></div><div id="bio"></div>
+<div><button id="bBack">Back</button> <button class="go" id="bPick">Lock in</button></div></section>
+
+<style>
+#lobby input{font:400 34px Anton,sans-serif;width:190px;text-align:center;text-transform:uppercase;background:#120c18;color:#fff;border:2px solid var(--gold);border-radius:4px;padding:6px;letter-spacing:6px}
+#lbA{display:flex;flex-direction:column;gap:14px;align-items:center;width:min(100%,760px);min-height:0}#lob{display:flex;flex-direction:column;gap:8px;align-items:center;width:100%;min-height:0}#lbA.busy{opacity:.45;pointer-events:none}
+#lob,#lobL{flex-shrink:0}#lobL{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,230px),1fr));justify-content:center;gap:8px;width:100%;max-height:34vh;overflow-y:auto;touch-action:pan-y;overscroll-behavior:contain}#lobL:empty{display:none}
+#lobL button{display:flex;align-items:center;gap:10px;width:100%;padding:4px 12px 4px 6px;text-align:left;font-size:20px}#lobL img{width:52px;height:52px;object-fit:cover;object-position:50% 20%;border-radius:3px;flex:none;background:radial-gradient(circle at 50% 35%,var(--c1),var(--c2) 60%,#050306)}#lobL b{flex:1;font-weight:400}#lobL small{font:500 17px 'Barlow Condensed',system-ui,sans-serif;letter-spacing:2px;color:#cfc6b4;display:block}#lobL u{text-decoration:none;color:#ffd98a}
+@media(max-height:460px){#lobby{gap:8px}#lobby h2{font-size:26px}#lbA{gap:8px}#lobby button{min-height:44px;padding-top:4px;padding-bottom:4px}#lobby input{font-size:26px;width:140px}#lobL{max-height:52px}#lobL img{width:40px;height:40px}}
+#code{font-size:64px;letter-spacing:10px;color:#ffd98a}#lobby p{margin:0;max-width:34em}
+.row{display:flex;gap:10px;flex-wrap:wrap;justify-content:center;align-items:center}
+</style>
+<section id="lobby" class="scr dim"><h2 id="lbT">Play online</h2>
+<div id="lbA"><div id="lob"><div id="lobT" role="status"></div><div id="lobL"></div></div>
+<div class="row"><button class="go" id="bHost">Create a match</button><span>or enter a code</span><input id="inCode" maxlength="4" autocomplete="off" autocapitalize="characters" aria-label="Match code"><button id="bJoin">Join</button></div></div>
+<div class="row" id="lbF"><span id="lbMe"></span><button id="bSwap">Change fighter</button></div>
+<div id="lbB" hidden><div class="f" id="code"></div></div><p id="lbMsg" role="status"></p><div class="row"><button class="go" id="bRetry" hidden>Try again</button><button id="bLbBack">Back</button></div></section>
+
+<style>
+#how{gap:10px}#how .in{display:flex;gap:20px;align-items:flex-start;text-align:left;max-width:860px;overflow:auto;max-height:100%;flex:0 1 auto;-webkit-overflow-scrolling:touch;touch-action:pan-y}
+#how img{width:min(30vw,210px);flex:none}#how ul{margin:0;padding-left:20px}#how b{font-weight:700;color:#ffd98a}
+@media(orientation:portrait){#how img{width:24vw}#how .in{gap:12px}}@media(max-height:460px){#how{font-size:16px;line-height:1.25}#how h2{font-size:26px}}
+#vs{background:radial-gradient(circle at 50% 50%,#7a2a08,#12060c 60%,#050308)}
+#vs .p{display:flex;align-items:center;justify-content:center;gap:2vw;width:100%}#vs img{width:min(36vw,50vh)}#vs img:last-of-type{transform:scaleX(-1)}
+#vs .p .f{font-size:min(17vw,30vh);color:#e0a83a;text-shadow:0 4px 0 #5a2f08,0 0 40px #ff5a14}
+#vsn{display:flex;justify-content:space-between;width:min(100%,900px);font-size:clamp(24px,6vmin,46px)}
+#bar{width:min(80%,420px);height:10px;background:#2a1b10;border:1px solid var(--gold)}#bar i{display:block;height:100%;width:0;background:var(--gold)}
+#settings input{font:400 30px Anton,sans-serif;width:130px;text-align:center;background:#120c18;color:#fff;border:2px solid var(--gold);border-radius:4px;padding:6px;letter-spacing:6px}#settings p{margin:0;min-height:24px;max-width:34em}
+#chS button{display:flex;align-items:center;gap:12px}#chS i{width:46px;height:26px;border-radius:13px;background:#3a3242;position:relative;flex:none}#chS i::after{content:'';position:absolute;left:3px;top:3px;width:20px;height:20px;border-radius:50%;background:#cfc6b4;transition:transform .15s}#chS [aria-checked=true] i{background:#3f9d5c}#chS [aria-checked=true] i::after{transform:translateX(20px);background:#fff}
+@media(max-height:460px){#settings{gap:7px;justify-content:flex-start;overflow-y:auto}#settings h2{font-size:26px}#settings button{min-height:44px;padding-top:4px;padding-bottom:4px}}
+#stN{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px 22px}#stN b{display:block;font:400 clamp(30px,9vmin,48px)/1.1 Anton,sans-serif;color:#ffd98a}@media(orientation:portrait){#stN{grid-template-columns:repeat(2,minmax(0,1fr))}}
+#pause.live{background:rgba(6,4,12,.55)}#pause.sure .row{flex-direction:row-reverse}#paM:empty{display:none}body:has(#pause.on) :is(#talk,#tAsk,#tWhy){visibility:hidden}#paM{max-width:30em;text-shadow:0 1px 3px #000}
+#over h2{font-size:clamp(38px,10vmin,84px)}
+</style>
+<section id="how" class="scr dim"><h2>Lil Surfer shows you how</h2><div class="in"><img src="p-kid.webp" alt="Lil Surfer"><ul>
+<li><b>Move</b> with the left stick. Up jumps, down ducks. Flick forward twice to dash.</li>
+<li><b>Punch</b> again and again for a combo. Down and punch is an uppercut.</li>
+<li><b>Kick</b> keeps them off you. Down and kick sweeps the legs. Kick in the air for a jump kick.</li>
+<li><b>Block</b> stops most damage. Hold down and block to stop sweeps.</li>
+<li><b>Power</b> throws energy. When the bar is full, it calls the wave.</li>
+<li><b>Hit on the beat</b> of the song and it hurts more.</li>
+<li>On a keyboard: arrows or WASD to move, J punch, K kick, L block, I power.</li></ul></div><button class="go" id="bHowX">Got it</button></section>
+<section id="settings" class="scr dim"><h2>Settings</h2>
+<div class="row" id="chS"><button id="swVoice" role="switch" aria-checked="false">Voice chat<i></i></button><button id="swVideo" role="switch" aria-checked="false">Video chat<i></i></button></div>
+<p id="chM" role="status"></p>
+<form id="stF" class="row"><label for="inPin">Player count password</label><input id="inPin" type="password" inputmode="numeric" maxlength="4" autocomplete="off"><button id="bPin">Show</button></form>
+<div id="stN" hidden></div><p id="stMsg" role="status"></p><button class="go" id="bSetX">Done</button></section>
+<section id="vs" class="scr"><div class="p"><img id="v1" alt=""><div class="f">VS</div><img id="v2" alt=""></div><div id="vsn" class="f"><span id="n1"></span><span id="n2"></span></div><div id="bar"><i></i></div></section>
+<section id="over" class="scr dim"><h2 id="ovT"></h2><div id="ovM"></div><div class="row"><button class="go" id="bNext"></button><button id="bQuit">Main menu</button></div></section>
+<section id="pause" class="scr dim"><h2 id="paT">Paused</h2><div id="paM"></div><div class="row"><button class="go" id="bRes">Keep fighting</button><button id="bQuit2">Leave fight</button></div></section>
+
+<style>
+#hud{position:fixed;left:0;right:0;top:0;padding:calc(8px + var(--t)) calc(12px + var(--r)) 0 calc(12px + var(--l));display:none;grid-template-columns:minmax(0,1fr) 74px minmax(0,1fr);gap:6px;z-index:6;pointer-events:none}
+#hud.on{display:grid}#hud .hp{height:20px;background:#16080a;border:2px solid var(--gold);position:relative;overflow:hidden}
+#hud .hp i,#hud .hp u{position:absolute;inset:0;transform-origin:left;background:linear-gradient(#f0d9a0,#b98a35 45%,#7a5316 55%,#c4933c)}#hud .hp u{background:#a01a14;transition:transform .5s .25s}
+#hud .a i,#hud .a u{transform-origin:right}
+#hud .mt{height:7px;margin-top:3px;background:#0c1220;border:1px solid #3b5a78;overflow:hidden}#hud .mt i{display:block;height:100%;background:linear-gradient(90deg,#4a63ff,#7fe3ff);transform-origin:left}#hud .a .mt i{transform-origin:right}
+#hud .mt.full i{background:#ffd23f}
+#hud .nm{display:flex;justify-content:space-between;font-size:18px;text-shadow:0 2px 3px #000}#hud .b .nm{flex-direction:row-reverse}
+#hud .nm em{font-style:normal;color:#ffca55;letter-spacing:3px}
+#hud{--cam:min(20vh,84px)}#hud.v0{grid-template-columns:var(--cam) minmax(0,1fr) 74px minmax(0,1fr)}#hud.v1{grid-template-columns:minmax(0,1fr) 74px minmax(0,1fr) var(--cam)}#hud.v0.v1{grid-template-columns:var(--cam) minmax(0,1fr) 74px minmax(0,1fr) var(--cam)}
+#hud video{width:100%;aspect-ratio:1;object-fit:cover;border:2px solid var(--gold);border-radius:4px;background:#16080a;display:none}#hud.v0 #cam0,#hud.v1 #cam1{display:block}#hud video.me{transform:scaleX(-1)}#hud .nm span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@media(orientation:portrait){#hud{--cam:52px}#hud.v0,#hud.v1{gap:5px}#hud.v0.v1{grid-template-columns:var(--cam) minmax(0,1fr) 46px minmax(0,1fr) var(--cam)}#hud.v0.v1 #tm{font-size:32px}#hud.v0.v1 .nm{font-size:15px}}
+#talk{position:absolute;top:calc(66px + var(--t));left:50%;transform:translateX(-50%);display:flex;gap:6px;z-index:9}#talk #bP{display:none;border-color:var(--gold);color:#fff}#talk button{min-height:44px;min-width:72px;padding:0 8px;font:700 16px 'Barlow Condensed',system-ui,sans-serif;background:rgba(10,8,16,.6);border-color:#8a7f92;color:#cfc6b4;white-space:nowrap}#talk button[aria-pressed=true]{border-color:#5fd08a;color:#fff}#talk [hidden]{display:none}
+#tWhy{position:absolute;top:calc(114px + var(--t));left:50%;transform:translateX(-50%);width:max-content;max-width:min(76vw,420px);padding:4px 10px;border-radius:4px;background:rgba(10,8,16,.75);font-size:16px;line-height:1.25;text-align:center;z-index:8;pointer-events:none}#tWhy:empty{display:none}
+#tAsk{position:absolute;top:calc(116px + var(--t));left:50%;transform:translateX(-50%);width:min(92vw,430px);display:none;grid-template-columns:1fr 1fr;gap:6px 10px;padding:8px 12px 10px;border-radius:6px;border:2px solid var(--gold);background:rgba(10,8,16,.88);font-size:17px;line-height:1.25;text-align:center;z-index:9}#tAsk.on{display:grid}#tQ{grid-column:1/-1}#tAsk button{min-height:44px;padding:2px 10px;font-size:19px}
+@media(max-height:460px){#talk:has(~#tAsk.on){left:calc(50% - 244px)}#tAsk{top:calc(62px + var(--t));width:400px;grid-template-columns:1fr 62px 62px;align-items:center;padding:4px 8px;font-size:16px}#tQ{grid-column:auto}}
+#tm{font-size:40px;text-align:center;text-shadow:0 3px 0 #000}
+#msg{position:absolute;left:0;right:0;top:34%;text-align:center;font-size:clamp(46px,17vmin,150px);z-index:8;pointer-events:none;color:#ffe2a0;text-shadow:0 4px 0 #4a2408,0 0 34px #ff5a14;-webkit-text-stroke:1px #2a1204}
+.cb{position:absolute;top:27%;font-size:clamp(26px,7vmin,54px);color:#ffd98a;text-shadow:0 3px 0 #000;z-index:7;pointer-events:none;opacity:0;transition:opacity .25s}.cb.on{opacity:1;transition:none}.cb small{display:block;font-size:.5em;color:#7fe3ff}
+#c1{left:calc(18px + var(--l))}#c2{right:calc(18px + var(--r));text-align:right}
+#ctl{position:fixed;left:0;right:0;bottom:0;height:100%;display:none;z-index:7;touch-action:none}#ctl.on{display:block}
+#pad{position:absolute;left:0;bottom:0;width:46%;height:70%;touch-action:none}
+#stk{position:absolute;left:calc(26px + var(--l));bottom:calc(22px + var(--b));width:138px;height:138px;border-radius:50%;background:rgba(20,16,32,.45);border:2px solid rgba(255,226,160,.5)}
+#stk i{position:absolute;left:39px;top:39px;width:56px;height:56px;border-radius:50%;background:rgba(240,200,120,.85)}
+#btn{position:absolute;right:calc(14px + var(--r));bottom:calc(14px + var(--b));width:216px;height:196px}
+#btn b{position:absolute;width:84px;height:84px;border-radius:50%;display:grid;place-items:center;font:400 18px Anton,sans-serif;color:#fff;background:rgba(20,16,32,.55);border:3px solid;touch-action:none}#btn b.dn{background:rgba(255,255,255,.4)}
+@media(orientation:portrait){#stage{height:56%}#msg{top:22%}.cb{top:17%}#ctl{height:44%;background:linear-gradient(#17101e,#07060d)}#pad{height:100%}#stk{bottom:calc(50% - 69px)}#btn{bottom:calc(50% - 98px)}
+.menu #stage{height:100%}}
+@media(hover:hover) and (pointer:fine){#stk,#btn{opacity:.35}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+<div id="hud"><video id="cam0" autoplay playsinline muted></video><div class="a"><div class="hp"><u></u><i></i></div><div class="mt"><i></i></div><div class="nm f"><span></span><em></em></div></div><div id="tm" class="f">60</div><div class="b"><div class="hp"><u></u><i></i></div><div class="mt"><i></i></div><div class="nm f"><span></span><em></em></div></div><video id="cam1" autoplay playsinline muted></video></div>
+<div id="talk"><button id="bP">Menu</button><button id="tMic" aria-pressed="false" hidden>Mic off</button><button id="tCam" aria-pressed="false" hidden>Cam off</button><button id="tEnd" hidden>End chat</button></div><div id="tAsk" role="group" aria-labelledby="tQ"><span id="tQ"></span><button id="tYes">Yes</button><button id="tNo">No</button></div><div id="tWhy" role="status"></div>
+<div id="msg" class="f" role="status"></div><div id="c1" class="cb f"></div><div id="c2" class="cb f"></div>
+<div id="ctl"><div id="pad"><div id="stk"><i></i></div></div><div id="btn"><b data-k="P" style="right:86px;bottom:0;border-color:#5ac8ff">Punch</b><b data-k="K" style="right:0;bottom:36px;border-color:#ff7a3c">Kick</b><b data-k="B" style="right:126px;bottom:88px;border-color:#b9c0c8;width:76px;height:76px">Block</b><b data-k="S" style="right:34px;bottom:122px;border-color:#b06cff;width:76px;height:76px">Power</b></div></div>
+
+<script type="importmap">{"imports":{"three":"./lib/three.module.min.js","three/addons/":"./lib/addons/"}}</script>
+<script type="module" src="game.js"></script>
+</body></html>
