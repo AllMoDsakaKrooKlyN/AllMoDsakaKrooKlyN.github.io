@@ -4,23 +4,26 @@ export const HOME = 'https://allmodsakakrooklyn.github.io/channel-surfer/';
 
 const UA = navigator.userAgent, $ = id => document.getElementById(id);
 const android = /Android/i.test(UA) && !window.claude;
+const apple = !window.claude && (/iPhone|iPad|iPod/.test(UA) || (/Macintosh/.test(UA) && navigator.maxTouchPoints > 1)); // newer iPads say they are Macs
 export const home = self === top && !window.claude && (location.href.startsWith(HOME) || /^(localhost|127\.0\.0\.1)$/.test(location.hostname)); // this copy is the one people install
-export const installed = home && matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches;
+export const installed = home && matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches || home && navigator.standalone === true;
 
 // ---------- the Download button and the install screen ----------
 const inApp = /; wv\)|FBAN|FBAV|Instagram|TikTok|musical_ly|Snapchat/i.test(UA); // a browser inside another app can't install anything
 function steps() {
+  if (apple && inApp) return ['This page is open inside another app. Open its menu and choose <b>Open in Safari</b> or <b>Open in browser</b>.', 'Then tap <b>Download app</b> on the main menu.'];
+  if (apple) return ['Tap <b>Share</b>, the square with an arrow. If you don\'t see it, tap the <b>three dots</b> first.', 'Scroll down and tap <b>Add to Home Screen</b>.', 'If you see <b>Open as Web App</b>, leave it on. Tap <b>Add</b>.'];
   if (inApp) return ['Tap <b>Open in Chrome</b> below.', 'Then follow the steps you see there.'];
   if (/SamsungBrowser/i.test(UA)) return ['Tap the <b>three lines</b> at the bottom of your browser.', 'Tap <b>Add to</b>, then <b>Home screen</b>.', 'Tap <b>Add</b> or <b>Install</b>.'];
   return ['Tap the <b>three dots</b> at the corner of your browser.', 'Tap <b>Add to Home screen</b> or <b>Install app</b>.', 'Tap <b>Install</b>.'];
 }
 function paint(done) {
   const ask = window.csInstall;
-  $('gIn').hidden = !ask || done; $('gOl').hidden = !!ask || done; $('gCh').hidden = !inApp || done;
+  $('gIn').hidden = !ask || done; $('gOl').hidden = !!ask || done; $('gCh').hidden = !inApp || apple || done;
   $('gM').textContent = done ? 'Channel Surfer is installing. In a moment, open it from the icon on your phone.' : ask ? 'Free. It goes on your phone like any other app and updates by itself.' : 'Free, and it updates by itself. Here is how to add it:';
 }
 export function start({ show, back }) {
-  if (android && !installed) {
+  if ((android || apple) && !installed) {
     const a = $('bApp'); a.hidden = false; a.href = home ? '?get=1' : HOME + '?get=1';
     if (home) { a.removeAttribute('target'); a.addEventListener('click', e => { e.preventDefault(); show('get'); }); }
   }
@@ -30,9 +33,9 @@ export function start({ show, back }) {
   addEventListener('cs-install', () => paint()); addEventListener('appinstalled', () => { window.csInstall = null; paint(true); });
   $('gIn').addEventListener('click', async () => { const p = window.csInstall; if (!p) return; window.csInstall = null; try { p.prompt(); const r = await p.userChoice; paint(r.outcome === 'accepted'); } catch { paint(); } });
   $('bGetX').addEventListener('click', () => show('title'));
-  if (android && !installed && new URLSearchParams(location.search).has('get')) show('get');
+  if ((android || apple) && !installed && new URLSearchParams(location.search).has('get')) show('get');
   if (location.search) try { history.replaceState(null, '', location.pathname); } catch { } // a refresh shouldn't reopen the install screen
-  if (installed) guard(back);
+  if (installed && android) guard(back); // an iPhone has no Back button, and this would switch on its edge swipe, right under the stick
 }
 // In the app, the phone's Back closes a screen or opens the fight menu. Only Back on the main menu leaves.
 function guard(back) {

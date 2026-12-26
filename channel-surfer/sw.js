@@ -1,6 +1,7 @@
 // Written by build.py. Keeps one complete copy of the game on the phone, and replaces it as a whole, so files from two versions never mix.
 const FILES = {
- "app.js": "9caddb089621c53c",
+ "app.js": "9bba4994f23c0a3d",
+ "apple-touch-icon.png": "da6f78057b517169",
  "barrel.webp": "aaa356941a647494",
  "chat.js": "b0ec3dafb9f048d7",
  "fight.mp3": "d59f8ab61e41d48f",
@@ -9,7 +10,7 @@ const FILES = {
  "icon-192.png": "3eae73eab4d5b47e",
  "icon-512.png": "68235f3f77748a49",
  "icon-mask.png": "68235f3f77748a49",
- "index.html": "810928627ef8f2ce",
+ "index.html": "dcd40950213c9774",
  "lib/addons/loaders/GLTFLoader.js": "67ac5551fdafa6e3",
  "lib/addons/utils/BufferGeometryUtils.js": "fda7e946b8e0b5ab",
  "lib/three.core.min.js": "61ba0df005b05991",
@@ -38,7 +39,7 @@ const FILES = {
  "vb.json": "103a4f5e85f9d4e3",
  "wave.webp": "deadacf8e8c71d26"
 };
-const NAME = 'cs-game-7f342a94fa', FONTS = 'cs-fonts', ROOT = new URL('./', self.location).href;
+const NAME = 'cs-game-c9d24c06f7', FONTS = 'cs-fonts', ROOT = new URL('./', self.location).href;
 const key = f => ROOT + f + '?h=' + FILES[f];
 const hash = async b => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', b)).slice(0, 8), x => x.toString(16).padStart(2, '0')).join('');
 
