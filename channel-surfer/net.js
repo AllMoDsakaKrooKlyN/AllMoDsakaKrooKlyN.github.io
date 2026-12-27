@@ -2,8 +2,9 @@
 // then they talk directly (WebRTC). If a direct link can't be made, the match doesn't start.
 // The game only needs join(name) -> { presence(data), peers(), leave() }, so another service can replace this file.
 
-// Both values are public. Never put a secret or service_role key here.
-export const SERVICE = { url: 'https://iituvzyiocuxvmieubay.supabase.co', key: 'sb_publishable_dLleOUW_j11uCi26ft-2tg_cqWOpMLI' };
+// Both values are public and come from settings.js, which belongs to whoever runs this copy.
+const S = globalThis.CS_SETTINGS || {};
+export const SERVICE = { url: S.supabaseUrl || '', key: S.supabaseKey || '' };
 export const ready = () => !!(SERVICE.url && SERVICE.key);
 
 const ICE = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }];

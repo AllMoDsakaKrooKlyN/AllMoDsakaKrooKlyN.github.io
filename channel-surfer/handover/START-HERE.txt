@@ -1,0 +1,83 @@
+CHANNEL SURFER: START HERE
+
+This is the whole game. You don't need to know how to code.
+Keep this zip somewhere safe. It is your complete copy.
+
+
+1. PUT IT ONLINE
+
+On itch.io:
+  - Go to itch.io/game/new and set "Kind of project" to HTML.
+  - Upload the zip as it is. Don't unzip it.
+  - Tick "This file will be played in the browser" and turn on "Mobile friendly".
+  - Save, open the page and play one fight.
+
+On your own website:
+  - Unzip it and upload everything inside to one folder.
+  - The address must start with https.
+  - Turn off anything on your host that shrinks or "minifies" files.
+    The game checks its files and won't save them on a phone if they were changed.
+  - Phones can install the game from this address.
+
+
+2. TAKE OVER ONLINE PLAY AND THE PLAYER COUNT
+
+Both live in a free Supabase project. The project moves to you as it is, so
+nothing stops working and everyone stays in the same lobby.
+
+  New owner:      make a free account at supabase.com/dashboard/sign-up and
+                  create an organization on the Free plan. Don't create a project.
+  New owner:      open the organization's Team page and invite the current
+                  owner's email.
+  Current owner:  accept the invite. Open the game's project, then Settings,
+                  General, Transfer project. Pick the new owner's organization.
+  New owner:      check that the project is in your organization, then remove
+                  the current owner from Team.
+
+A free Supabase project can pause after about a week with no use. If online play
+stops, open supabase.com/dashboard and turn the project back on.
+
+
+3. MAKE THE PASSWORDS YOURS
+
+After step 2:
+  - Open supabase.com/dashboard, pick the project, then SQL Editor.
+  - Paste everything from the file handover/setup.sql and tap Run.
+  - Your two new passwords show in the result. Write them down.
+    One opens the player count, the other opens "Transfer this game".
+  - Lost them? Run it again for new ones. The count is kept.
+
+
+4. UPDATES
+
+Your copy looks for new versions on the page named in settings.js. It downloads
+the new version completely, checks it, and switches over on the main menu, never
+during a fight. If that page is ever gone or broken, your copy keeps working.
+To look right away: Settings, Transfer this game, Check for updates.
+
+IMPORTANT: while this is on, whatever is published on that page runs in your
+copy of the game. Only leave it on if you trust whoever controls that page.
+
+To turn it off: open settings.js in a text editor and change the updates line to
+    updates: '',
+then upload the game again. Players go back to the version you uploaded.
+
+
+5. SETTINGS
+
+settings.js is the only file that is yours to edit. Updates never touch it.
+If you have your own website for the game, put its address in the home line, so
+the Download app button on itch.io sends people to your page, and the links
+players share open your page too. While it's empty, itch.io shows no share
+icon, and invites send the match code without a link.
+
+
+WHAT THIS ZIP CAN'T MOVE
+
+  - An existing itch.io page: ask itch.io support to move it, or make your own.
+  - Phones that installed the game from another address stay with that address.
+    They still share your lobby. To switch, people install it again from yours.
+  - The rights to the songs and art. Those are between you and the people who
+    made them.
+
+three.js, the 3D engine inside, is free to use. Keep its LICENSE file in lib.

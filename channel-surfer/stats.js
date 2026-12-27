@@ -14,6 +14,10 @@ function visitor() {
 export const record = kind => { if (on()) try { call('record_event', { p_visitor: visitor(), p_kind: kind }).catch(() => { }); } catch { } };
 export const available = () => ready() && !window.claude;
 
+// 'ok' | 'code' | 'wait' | 'none' (not set up in Supabase yet) | 'down'
+export async function transfer(code) {
+  try { const r = await call('check_transfer', { p_code: code }), d = await r.json().catch(() => null); if (d?.error === 'wrong_code') return 'code'; if (d?.error === 'too_many_tries') return 'wait'; return r.ok && d?.ok === true ? 'ok' : r.status === 404 ? 'none' : 'down'; } catch { return 'down'; }
+}
 // { ok: numbers } or { bad: 'code' | 'wait' | 'down' }
 export async function stats(code) {
   try { const r = await call('get_stats', { p_code: code }), d = await r.json().catch(() => null); if (d?.error === 'wrong_code') return { bad: 'code' }; if (d?.error === 'too_many_tries') return { bad: 'wait' }; return r.ok && d && Number.isFinite(d.visitors) ? { ok: d } : { bad: 'down' }; } catch { return { bad: 'down' }; }

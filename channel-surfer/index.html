@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>Channel Surfer</title>
 <meta name="claude:search" content="Channel Surfer, a 3D street fighting game for phones and computers. Pick one of six fighters, punch, kick, block and throw energy on a rainy city block, land hits on the beat of the music, and beat the arcade ladder or a friend in a live online match. Versus fighter, beat 'em up, touch controls.">
+<meta property="og:title" content="Channel Surfer"><meta property="og:description" content="A free 3D street fighting game. Beat the block or fight a friend online."><meta property="og:type" content="website"><meta property="og:image" content="https://allmodsakakrooklyn.github.io/channel-surfer/icon-512.png">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#07060d"><link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png"><meta name="apple-mobile-web-app-title" content="Channel Surfer"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="mobile-web-app-capable" content="yes">
 <script>addEventListener("beforeinstallprompt",e=>{e.preventDefault();window.csInstall=e;dispatchEvent(new Event("cs-install"))})</script>
@@ -29,11 +30,12 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}button:active{tra
 #menu{display:none;gap:10px;flex-wrap:wrap;justify-content:center}#menu.on{display:flex}
 #ver{font-size:14px;color:#a79fae}#lbF{gap:12px}#lbF button{min-height:44px;font-size:18px;padding:4px 14px}
 #turn{display:none;color:#ffd98a}@media(orientation:portrait) and (pointer:coarse){#turn{display:block}}
+#bShare{position:absolute;top:calc(8px + var(--t));right:calc(8px + var(--r));width:44px;height:44px;min-height:0;padding:0;display:grid;place-items:center;background:rgba(10,8,16,.45);border:1px solid rgba(226,172,82,.55);border-radius:50%;opacity:.85}
 #load{font-size:20px;min-height:30px}
 </style>
-<section id="title" class="scr on"><img src="logo.webp" alt="Rakeeb Wize Channel Surfer">
+<section id="title" class="scr on"><button id="bShare" aria-label="Share game" title="Share game" hidden><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M18 5 6 12l12 7" fill="none" stroke="currentColor" stroke-width="2"/><g fill="currentColor"><circle cx="18" cy="5" r="3.2"/><circle cx="6" cy="12" r="3.2"/><circle cx="18" cy="19" r="3.2"/></g></svg></button><img src="logo.webp" alt="Rakeeb Wize Channel Surfer">
 <div id="load" role="status">Loading the block…</div>
-<div id="menu"><button class="go" id="bArc">Fight</button><button id="bNet">Play online</button><button id="bHow">How to play</button><button id="bSet">Settings</button><a class="bt" id="bApp" target="_blank" rel="noopener" hidden>Download app</a><claude-share></claude-share></div><div id="turn">Turn your phone sideways for a bigger view.</div><small id="ver">Version 9</small></section>
+<div id="menu"><button class="go" id="bArc">Fight</button><button id="bNet">Play online</button><button id="bHow">How to play</button><button id="bSet">Settings</button><a class="bt" id="bApp" target="_blank" rel="noopener" hidden>Download app</a><claude-share></claude-share></div><div id="turn">Turn your phone sideways for a bigger view.</div><small id="ver">Version 11</small></section>
 
 <style>
 a.bt{font:400 22px/1.05 Anton,Impact,sans-serif;display:inline-flex;align-items:center;justify-content:center;color:#fff;background:#1b1420;border:2px solid #7fe3ff;border-radius:4px;min-height:52px;padding:8px 22px;text-decoration:none}a.bt:active{transform:scale(.97)}
@@ -47,10 +49,11 @@ a.bt{font:400 22px/1.05 Anton,Impact,sans-serif;display:inline-flex;align-items:
 #grid img{width:100%;height:100%;object-fit:cover;display:block}
 #grid span{position:absolute;left:0;right:0;bottom:0;padding:14px 2px 4px;font-size:clamp(13px,2.6vmin,19px);background:linear-gradient(transparent,#000)}
 #grid button[aria-pressed=true]{border-color:#5ac8ff;box-shadow:0 0 22px #5ac8ff}
+#inv{font-size:20px}#inv b{font-weight:400;letter-spacing:3px;color:#ffd98a}
 #bio{min-height:26px;font-size:19px}
 @media(orientation:portrait){#grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
 </style>
-<section id="select" class="scr dim"><h2>Choose your fighter</h2><div id="grid"></div><div id="bio"></div>
+<section id="select" class="scr dim"><h2>Choose your fighter</h2><div id="inv" hidden>Your friend invited you to match <b id="invC" class="f"></b></div><div id="grid"></div><div id="bio"></div>
 <div><button id="bBack">Back</button> <button class="go" id="bPick">Lock in</button></div></section>
 
 <style>
@@ -66,7 +69,7 @@ a.bt{font:400 22px/1.05 Anton,Impact,sans-serif;display:inline-flex;align-items:
 <div id="lbA"><div id="lob"><div id="lobT" role="status"></div><div id="lobL"></div></div>
 <div class="row"><button class="go" id="bHost">Create a match</button><span>or enter a code</span><input id="inCode" maxlength="4" autocomplete="off" autocapitalize="characters" aria-label="Match code"><button id="bJoin">Join</button></div></div>
 <div class="row" id="lbF"><span id="lbMe"></span><button id="bSwap">Change fighter</button></div>
-<div id="lbB" hidden><div class="f" id="code"></div></div><p id="lbMsg" role="status"></p><div class="row"><button class="go" id="bRetry" hidden>Try again</button><button id="bLbBack">Back</button></div></section>
+<div id="lbB" hidden><div class="f" id="code"></div><button class="go" id="bInv">Invite a friend</button></div><p id="lbMsg" role="status"></p><div class="row"><button class="go" id="bRetry" hidden>Try again</button><button id="bLbBack">Back</button></div></section>
 
 <style>
 #how{gap:10px}#how .in{display:flex;gap:20px;align-items:flex-start;text-align:left;max-width:860px;overflow:auto;max-height:100%;flex:0 1 auto;-webkit-overflow-scrolling:touch;touch-action:pan-y}
@@ -96,7 +99,31 @@ a.bt{font:400 22px/1.05 Anton,Impact,sans-serif;display:inline-flex;align-items:
 <div class="row" id="chS"><button id="swVoice" role="switch" aria-checked="false">Voice chat<i></i></button><button id="swVideo" role="switch" aria-checked="false">Video chat<i></i></button></div>
 <p id="chM" role="status"></p>
 <form id="stF" class="row"><label for="inPin">Player count password</label><input id="inPin" type="password" inputmode="numeric" maxlength="4" autocomplete="off"><button id="bPin">Show</button></form>
-<div id="stN" hidden></div><p id="stMsg" role="status"></p><button class="go" id="bSetX">Done</button></section>
+<div id="stN" hidden></div><p id="stMsg" role="status"></p><div class="row"><button class="go" id="bSetX">Done</button><button id="bMove">Transfer this game</button></div></section>
+
+<style>
+#move{justify-content:flex-start;overflow-y:auto;touch-action:pan-y;background:rgba(6,4,12,.93)}#move p{margin:0;max-width:36em}#mvM{min-height:24px}
+#move input:not([type=checkbox]){font:400 24px Anton,sans-serif;width:min(100%,290px);text-align:center;text-transform:uppercase;background:#120c18;color:#fff;border:2px solid var(--gold);border-radius:4px;padding:8px;letter-spacing:2px}
+#mvIn{width:min(100%,680px);text-align:left;display:flex;flex-direction:column;gap:10px}#mvIn section{border:1px solid #6b4a20;border-radius:6px;background:#120c18;padding:12px 14px}#mvIn h3{margin:0;font:400 22px/1.2 Anton,sans-serif}#mvIn h3 label{display:flex;gap:10px;align-items:center;cursor:pointer}#mvIn h3 input{width:24px;height:24px;accent-color:#e2ac52;flex:none}
+#mvIn ol{margin:6px 0 10px;padding-left:1.3em}#mvIn li{margin:4px 0}#mvIn b{color:#ffd98a}#mvIn a{color:#7fe3ff}#mvIn button{font-size:19px;min-height:46px}#mvIn p{margin:8px 0 0;min-height:0}
+#mvT{width:100%;height:130px;margin-top:8px;background:#07060d;color:#f3eee4;border:1px solid var(--gold);font:14px/1.4 monospace;-webkit-user-select:text;user-select:text}
+</style>
+<section id="move" class="scr"><h2>Transfer this game</h2>
+<form id="mvF" class="row"><input id="mvP" aria-label="Transfer password" placeholder="Password" maxlength="20" autocomplete="off" autocapitalize="characters" spellcheck="false"><button id="mvGo">Open</button></form>
+<p id="mvM" role="status">For the game's new owner. Type the transfer password.</p>
+<div id="mvIn" hidden>
+<section><h3><label><input type="checkbox" data-s="1">1. Get the whole game</label></h3><p>One zip file with everything in it, about 20 MB. A computer is easiest.</p><p><button class="go" id="mvZ">Download the game</button></p><p id="mvZm" role="status"></p></section>
+<section><h3><label><input type="checkbox" data-s="2">2. Put it online</label></h3><ol><li>On <a href="https://itch.io/game/new" target="_blank" rel="noopener">itch.io</a>, create a project and set <b>Kind of project</b> to <b>HTML</b>.</li><li>Upload the zip as it is. Tick <b>This file will be played in the browser</b> and turn on <b>Mobile friendly</b>.</li><li>Save, open the page and play one fight.</li></ol><p>Have your own website? Unzip it and upload everything inside to one folder. The address must start with https.</p></section>
+<section><h3><label><input type="checkbox" data-s="3">3. Take over online play</label></h3><p>The lobby and player count live in a free Supabase project. It moves to you as it is, so nothing stops working and no player is split off.</p><ol><li><b>New owner:</b> make a free account at <a href="https://supabase.com/dashboard/sign-up" target="_blank" rel="noopener">supabase.com</a> and create an organization on the <b>Free</b> plan. Don't create a project.</li><li><b>New owner:</b> open your organization's <b>Team</b> page and invite the current owner's email.</li><li><b>Current owner:</b> accept the invite. Open the game's project, then <b>Settings</b>, <b>General</b>, <b>Transfer project</b>, and pick the new owner's organization.</li><li><b>New owner:</b> check that the project is in your organization, then remove the current owner from <b>Team</b>.</li></ol></section>
+<section><h3><label><input type="checkbox" data-s="4">4. Make the passwords yours</label></h3><p>Do this after step 3. It replaces the player count password and this transfer password, and keeps the count.</p><ol><li>Tap <b>Copy the code</b>.</li><li>Open the <a href="https://supabase.com/dashboard/project/_/sql/new" target="_blank" rel="noopener">SQL page</a>, pick the game's project, paste and tap <b>Run</b>. If it warns you, confirm.</li><li>Your two new passwords show under the result. Write them down. They are shown once.</li></ol><p><button id="mvC">Copy the code</button></p><p id="mvCm" role="status"></p><textarea id="mvT" readonly hidden aria-label="Code to copy"></textarea></section>
+<section><h3>Updates</h3><p id="mvU"></p><p><button id="mvK">Check for updates</button></p><p id="mvKm" role="status"></p></section>
+</div><button id="bMoveX">Back</button></section>
+<style>
+#share{z-index:21;background:rgba(6,4,12,.72)}#share .box{width:min(100%,520px);max-height:100%;overflow-y:auto;display:flex;flex-direction:column;align-items:center;gap:12px;padding:18px;background:#120c18;border:2px solid var(--gold);border-radius:8px}#share p{margin:0}#shC{font-size:44px;letter-spacing:8px;color:#ffd98a}#shM{min-height:24px}
+#shL{width:100%;font:500 17px 'Barlow Condensed',system-ui,sans-serif;text-align:center;background:#07060d;color:#f3eee4;border:1px solid #6b4a20;border-radius:4px;padding:10px;-webkit-user-select:text;user-select:text}
+@media(max-height:460px){#share .box{gap:7px;padding:10px 16px}#share h2{font-size:24px}#shC{font-size:32px}#share button{min-height:44px;padding-top:4px;padding-bottom:4px}}
+</style>
+<section id="share" class="scr" role="dialog" aria-modal="true" aria-labelledby="shT"><div class="box"><h2 id="shT"></h2><div class="f" id="shC"></div><p id="shP"></p><input id="shL" readonly aria-label="Link"><div class="row"><button class="go" id="shS">Send to an app</button><button id="shY">Copy link</button><button id="shX">Close</button></div><p id="shM" role="status"></p></div></section>
 <section id="vs" class="scr"><div class="p"><img id="v1" alt=""><div class="f">VS</div><img id="v2" alt=""></div><div id="vsn" class="f"><span id="n1"></span><span id="n2"></span></div><div id="bar"><i></i></div></section>
 <section id="over" class="scr dim"><h2 id="ovT"></h2><div id="ovM"></div><div class="row"><button class="go" id="bNext"></button><button id="bQuit">Main menu</button></div></section>
 <section id="pause" class="scr dim"><h2 id="paT">Paused</h2><div id="paM"></div><div class="row"><button class="go" id="bRes">Keep fighting</button><button id="bQuit2">Leave fight</button></div></section>
@@ -137,6 +164,7 @@ a.bt{font:400 22px/1.05 Anton,Impact,sans-serif;display:inline-flex;align-items:
 <div id="msg" class="f" role="status"></div><div id="c1" class="cb f"></div><div id="c2" class="cb f"></div>
 <div id="ctl"><div id="pad"><div id="stk"><i></i></div></div><div id="btn"><b data-k="P" style="right:86px;bottom:0;border-color:#5ac8ff">Punch</b><b data-k="K" style="right:0;bottom:36px;border-color:#ff7a3c">Kick</b><b data-k="B" style="right:126px;bottom:88px;border-color:#b9c0c8;width:76px;height:76px">Block</b><b data-k="S" style="right:34px;bottom:122px;border-color:#b06cff;width:76px;height:76px">Power</b></div></div>
 
+<script src="settings.js"></script>
 <script type="importmap">{"imports":{"three":"./lib/three.module.min.js","three/addons/":"./lib/addons/"}}</script>
 <script type="module" src="game.js"></script>
 </body></html>
